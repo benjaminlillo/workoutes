@@ -1,4 +1,5 @@
 import ActivityKit
+import Foundation
 import SwiftUI
 import WidgetKit
 
@@ -12,32 +13,109 @@ struct WorkoutesWidgetBundle: WidgetBundle {
 struct ExerciseLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ExerciseActivityAttributes.self) { context in
-            ExerciseActivitySummary(state: context.state)
-                .activityBackgroundTint(Color(uiColor: UIColor.secondarySystemGroupedBackground
-                    .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))))
+            summary(context.state, isStale: context.isStale)
+                .widgetURL(context.state.training == nil ? nil : route(for: context.state).url)
+                .activityBackgroundTint(context.state.training == nil
+                    ? Color(uiColor: UIColor.secondarySystemGroupedBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)))
+                    : Color(hex: "202126"))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
-                    ExerciseActivitySummary(state: context.state)
+                    summary(context.state, isStale: context.isStale)
                         .padding(.horizontal, 4)
                         .padding(.bottom, 6)
                 }
             } compactLeading: {
-                Image(systemName: context.state.isQueued == true ? "clock" : "dumbbell.fill")
-                    .foregroundStyle(.white)
+                icon(context.state, isStale: context.isStale)
             } compactTrailing: {
-                Text("\(context.state.numberOfSets) x \(context.state.reps) • \((context.state.displayedWeight ?? context.state.weight).formatted(.number.precision(.fractionLength(0...2))))\(context.state.weightUnitSymbol ?? "kg")")
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .foregroundStyle(.white)
+                Group {
+                    if let training = context.state.training {
+                        if training.restDeadline != nil || training.clockStart != nil || training.elapsedAtFinish != nil {
+                            TrainingSessionClock(state: training).monospacedDigit().frame(maxWidth: 54)
+                        } else if training.phase == .choosingExercise {
+                            Text("\(training.exerciseNumber)/\(training.exerciseCount)").monospacedDigit()
+                        }
+                    } else {
+                        Text("\(context.state.numberOfSets) x \(context.state.reps) • \((context.state.displayedWeight ?? context.state.weight).formatted(.number.precision(.fractionLength(0...2))))\(context.state.weightUnitSymbol ?? "kg")")
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(.white)
             } minimal: {
-                Image(systemName: context.state.isQueued == true ? "clock" : "dumbbell.fill")
-                    .foregroundStyle(.white)
+                icon(context.state, isStale: context.isStale)
             }
+            .widgetURL(context.state.training == nil ? nil : route(for: context.state).url)
         }
     }
+
+    private func route(for state: ExerciseActivityAttributes.ContentState) -> TrainingActivityRoute {
+        state.training?.action == .chooseExercise ? .exercises : .training
+    }
+
+    private func icon(_ state: ExerciseActivityAttributes.ContentState, isStale: Bool) -> some View {
+        let symbol = state.training.map { training in
+            if training.pausedAt != nil { return "pause.fill" }
+            if isStale, training.restDeadline != nil { return "checkmark" }
+            return training.phase.symbol
+        } ?? (state.isQueued == true ? "clock" : "dumbbell.fill")
+        return Image(systemName: symbol).foregroundStyle(.white)
+    }
+
+    @ViewBuilder
+    private func summary(_ state: ExerciseActivityAttributes.ContentState, isStale: Bool) -> some View {
+        if let training = state.training {
+            let restHasEnded = isStale && training.restDeadline != nil && training.pausedAt == nil
+            TrainingSessionCard(state: training, restHasEnded: restHasEnded) {
+                if let action = restHasEnded ? TrainingActivityState.Action.openTraining : training.action {
+                    switch action {
+                    case .chooseExercise, .openTraining:
+                        Link(destination: route(for: state).url) {
+                            TrainingCardActionLabel(action: action, accentColorHex: training.accentColorHex)
+                        }
+                        .buttonStyle(.plain)
+                    case .finishSeries, .skipRest, .resume:
+                        Button(intent: TrainingLiveActivityIntent(state: training, action: action)) {
+                            TrainingCardActionLabel(action: action, accentColorHex: training.accentColorHex)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        } else {
+            ExerciseActivitySummary(state: state)
+        }
+    }
+}
+
+#Preview("Training · All States", as: .content, using: ExerciseActivityAttributes()) {
+    ExerciseLiveActivity()
+} contentStates: {
+    trainingPreview(.choosingExercise)
+    trainingPreview(.series)
+    trainingPreview(.seriesRest, queued: true)
+    trainingPreview(.blockRest)
+    trainingPreview(.blockRest, queued: true)
+    trainingPreview(.seriesRest, paused: true)
+    trainingPreview(.readyToFinish)
+    trainingPreview(.finished)
+}
+
+private func trainingPreview(_ phase: TrainingActivityState.Phase, queued: Bool = false,
+                             paused: Bool = false) -> ExerciseActivityAttributes.ContentState {
+    let exercise = TrainingActivityState.Exercise(name: "Bench Press", weight: "42.5 kg", repetitions: 10, sets: 3)
+    let next = TrainingActivityState.Exercise(name: "Dumbbell Row", weight: "24 kg", repetitions: 12, sets: 4)
+    let resting = phase == .seriesRest || phase == .blockRest
+    return .init(trainingSession: .init(
+        sessionID: UUID(), revision: 0, phase: phase,
+        exercise: phase == .series || phase == .seriesRest ? exercise : nil, queued: queued ? next : nil,
+        exerciseNumber: 1, exerciseCount: 4, setNumber: 2,
+        clockStart: phase == .series || phase == .readyToFinish ? Date.now.addingTimeInterval(-38) : nil,
+        restDeadline: resting ? Date.now.addingTimeInterval(84) : nil, pausedAt: paused ? .now : nil,
+        elapsedAtFinish: phase == .finished ? 2_487 : nil, accentColorHex: "B8A9FF"
+    ))
 }
 
 #Preview("Active Exercise", as: .content, using: ExerciseActivityAttributes()) {

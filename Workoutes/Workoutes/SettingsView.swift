@@ -38,12 +38,12 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 if let training {
-                    Section("Apple Watch") {
+                    Section {
                         TrainingEntryView(controller: training)
                             .subtleFormRowShadow()
                     }
                 }
-                if let exerciseActivity, exerciseActivity.activeExerciseID != nil {
+                if let exerciseActivity, exerciseActivity.hasLiveActivityContent {
                     Section {
                         LabeledContent("Live Activity") {
                             switch exerciseActivity.liveActivityStatus {

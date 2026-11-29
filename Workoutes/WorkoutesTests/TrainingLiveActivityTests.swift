@@ -67,6 +67,44 @@ final class TrainingLiveActivityTests: XCTestCase {
         XCTFail("The Live Activity must end")
     }
 
+    func testPhoneTrainingKeepsOneActivityFromSelectionThroughRestAndFinish() async throws {
+        let f = try await fixture()
+        try f.phone.savePlan(.init(blocks: [.init(kind: .exercise, seconds: 0), .init(kind: .rest, seconds: 300),
+                                            .init(kind: .exercise, seconds: 0)]))
+
+        f.phone.start()
+        await f.activity.waitForPendingUpdates()
+        let live = try liveActivity()
+        XCTAssertEqual(live.content.state.training?.phase, .choosingExercise)
+
+        func waitForPhase(_ phase: TrainingActivityState.Phase, shownExercise: String? = nil) async throws {
+            await f.activity.waitForPendingUpdates()
+            let run = try XCTUnwrap(f.phone.run)
+            let unit = WeightUnit(rawValue: UserDefaults.standard.string(forKey: "weightUnit") ?? "") ?? .metric
+            let theme = ThemeColor.resolve(UserDefaults.standard.string(forKey: "appAccentColor"))
+            let state = TrainingActivityState(run: run, weightUnit: unit, accentColorHex: theme.hex(for: .dark))
+            try await waitForContent(.init(trainingSession: state), in: live)
+            XCTAssertEqual(live.content.state.training?.phase, phase)
+            XCTAssertEqual(live.content.state.training?.displayedExercise?.name, shownExercise)
+            XCTAssertEqual(try liveActivity().id, live.id)
+        }
+
+        f.phone.select(f.first)
+        try await waitForPhase(.series, shownExercise: f.first.title)
+        f.phone.advance()
+        f.phone.advance()
+        try await waitForPhase(.blockRest)
+        XCTAssertNotNil(live.content.state.training?.restDeadline)
+        f.phone.select(f.second)
+        try await waitForPhase(.blockRest, shownExercise: f.second.title)
+        f.phone.advance()
+        try await waitForPhase(.series, shownExercise: f.second.title)
+        f.phone.finish(effort: nil)
+        await f.activity.waitForPendingUpdates()
+        try await waitForEnd(live)
+        XCTAssertEqual(live.content.state.training?.phase, .finished)
+    }
+
     func testLocalActivitySurvivesTrackerStartAndFinishWithoutAnExerciseSelection() async throws {
         let f = try await fixture()
         f.activity.toggle(f.first, context: f.context)

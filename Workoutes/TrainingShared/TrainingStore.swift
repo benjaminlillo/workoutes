@@ -9,6 +9,7 @@ struct TrainingArchive: Codable, Sendable {
     var reconciledRevisions: [String: Int]? = [:]
     var receivedSnapshotDates: [String: Date]? = [:]
     var receivedPlanDate: Date?
+    var previousPhoneProgressToReconcile: TrainingRun?
 
     mutating func receivePlan(_ envelope: TrainingEnvelope) -> Bool {
         guard envelope.kind == .plan, let plan = envelope.plan, plan.isValid,

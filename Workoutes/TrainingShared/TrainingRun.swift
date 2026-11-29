@@ -76,6 +76,7 @@ struct TrainingRun: Codable, Equatable, Identifiable, Sendable {
     var healthSaveError: String?
     var healthSaveSkipped: Bool?
     var isSimulatorPreview: Bool?
+    var isPhoneOwned: Bool?
     var effortSaved = false
     private var exerciseEditDates: [UUID: Date]?
 

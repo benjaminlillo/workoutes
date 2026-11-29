@@ -620,6 +620,78 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 1)
     }
 
+    func testPhoneOwnedTrainingPersistsAndCatchesUpWithoutSendingWatchCommands() throws {
+        let container = try container()
+        let context = container.mainContext
+        let first = WorkoutExercise(title: "Bench Press", subtitle: "", details: "", numberOfSets: 1,
+                                    reps: 8, increaseLoadNextTime: false, weight: 40)
+        let second = WorkoutExercise(title: "Row", subtitle: "", details: "", numberOfSets: 1,
+                                     reps: 10, increaseLoadNextTime: false, weight: 30)
+        context.insert(first)
+        context.insert(second)
+        try context.save()
+        let disk = store()
+        var clock = origin
+        let controller = PhoneTrainingController(store: disk, activate: false, now: { clock }, commandSender: { _ in
+            XCTFail("Phone-owned actions must never require the watch")
+        })
+        let activity = ExerciseActivityController(context: context, liveActivitiesEnabled: false)
+        controller.attach(context: context, exerciseActivity: activity)
+        try controller.savePlan(.init(blocks: [.init(kind: .exercise, seconds: 0), .init(kind: .rest, seconds: 30),
+                                               .init(kind: .exercise, seconds: 0)]))
+        controller.start()
+        XCTAssertTrue(controller.canControl)
+        XCTAssertEqual(controller.run?.progress.stage, .choosingExercise)
+
+        clock = date(5)
+        controller.select(first)
+        controller.select(second)
+        clock = date(15)
+        controller.advance()
+        let rest = try XCTUnwrap(controller.run)
+        XCTAssertEqual(rest.progress.stage, .blockRest)
+        XCTAssertEqual(rest.queuedExercise?.id, second.stableID)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 1)
+
+        clock = date(20)
+        controller.pause()
+        clock = date(65)
+        let reopened = PhoneTrainingController(store: disk, activate: false, now: { clock })
+        reopened.attach(context: context, exerciseActivity: activity)
+        XCTAssertEqual(reopened.run?.remaining(at: clock), 25)
+        reopened.pause()
+        let resumed = try XCTUnwrap(reopened.run)
+        clock = date(100)
+        reopened.performCardAction(.skipRest, sessionID: resumed.id, revision: resumed.revision)
+        XCTAssertEqual(reopened.run?.currentResult?.exercise.id, second.stableID)
+        XCTAssertEqual(reopened.run?.progress.stage, .series)
+        XCTAssertEqual(reopened.run?.currentResult?.sets.count, 0)
+        XCTAssertEqual(reopened.run?.progress.phaseStartedAt, date(90))
+
+        reopened.advance()
+        XCTAssertEqual(reopened.run?.progress.stage, .readyToFinish)
+        reopened.undo()
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 1)
+        reopened.advance()
+        reopened.finish(effort: 6)
+        XCTAssertEqual(try disk.read().history.first?.effort, 6)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 2)
+    }
+
+    func testWatchSnapshotDoesNotReplacePhoneOwnedTraining() throws {
+        let start = origin
+        let controller = PhoneTrainingController(store: store(), activate: false, now: { start })
+        controller.start()
+        let phoneID = controller.run?.id
+        var watchRun = try TrainingRun(plan: .daily, at: date(1))
+        controller.receive(.init(kind: .snapshot, run: watchRun))
+        XCTAssertEqual(controller.run?.id, phoneID)
+        watchRun.finish(effort: nil, at: date(2))
+        controller.receive(.init(kind: .snapshot, run: watchRun))
+        XCTAssertEqual(controller.run?.id, phoneID)
+        XCTAssertEqual(controller.history.map(\.id), [watchRun.id])
+    }
+
     func testPreviousBlockReconcilesReopenedCompletionWithoutDuplicatingHistory() throws {
         let container = try container()
         let context = container.mainContext
