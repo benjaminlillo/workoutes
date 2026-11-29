@@ -425,6 +425,17 @@
         }
       }
     },
+    "%lld of %lld exercises": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld de %lld ejercicios"
+          }
+        }
+      }
+    },
     "%lld reps": {
       "extractionState": "manual",
       "localizations": {
@@ -1324,6 +1335,17 @@
         }
       },
       "generatesSymbol": false
+    },
+    "Blocks Complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloques completados"
+          }
+        }
+      }
     },
     "Blocks": {
       "extractionState": "manual",
@@ -5760,6 +5782,17 @@
         }
       }
     },
+    "Rest Paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descanso en pausa"
+          }
+        }
+      }
+    },
     "Rest · Next Series %lld of %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -7159,6 +7192,17 @@
         }
       },
       "generatesSymbol": false
+    },
+    "Total Duration": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duración total"
+          }
+        }
+      }
     },
     "Total Calories": {
       "extractionState": "manual",

@@ -14,7 +14,7 @@ struct ExerciseLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ExerciseActivityAttributes.self) { context in
             summary(context.state, isStale: context.isStale)
-                .widgetURL(context.state.training == nil ? nil : route(for: context.state).url)
+                .widgetURL(context.state.training.map { route(for: $0, isStale: context.isStale).url })
                 .activityBackgroundTint(context.state.training == nil
                     ? Color(uiColor: UIColor.secondarySystemGroupedBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)))
                     : Color(hex: "202126"))
@@ -47,12 +47,12 @@ struct ExerciseLiveActivity: Widget {
             } minimal: {
                 icon(context.state, isStale: context.isStale)
             }
-            .widgetURL(context.state.training == nil ? nil : route(for: context.state).url)
+            .widgetURL(context.state.training.map { route(for: $0, isStale: context.isStale).url })
         }
     }
 
-    private func route(for state: ExerciseActivityAttributes.ContentState) -> TrainingActivityRoute {
-        state.training?.action == .chooseExercise ? .exercises : .training
+    private func route(for training: TrainingActivityState, isStale: Bool) -> TrainingActivityRoute {
+        training.route(restHasEnded: isStale && training.restDeadline != nil && training.pausedAt == nil)
     }
 
     private func icon(_ state: ExerciseActivityAttributes.ContentState, isStale: Bool) -> some View {
@@ -68,20 +68,22 @@ struct ExerciseLiveActivity: Widget {
     private func summary(_ state: ExerciseActivityAttributes.ContentState, isStale: Bool) -> some View {
         if let training = state.training {
             let restHasEnded = isStale && training.restDeadline != nil && training.pausedAt == nil
-            TrainingSessionCard(state: training, restHasEnded: restHasEnded) {
+            TrainingSessionCard(state: training, restHasEnded: restHasEnded) { pill in
                 if let action = restHasEnded ? TrainingActivityState.Action.openTraining : training.action {
                     switch action {
                     case .chooseExercise, .openTraining:
-                        Link(destination: route(for: state).url) {
-                            TrainingCardActionLabel(action: action, accentColorHex: training.accentColorHex)
+                        Link(destination: route(for: training, isStale: isStale).url) {
+                            pill
                         }
                         .buttonStyle(.plain)
                     case .finishSeries, .skipRest, .resume:
                         Button(intent: TrainingLiveActivityIntent(state: training, action: action)) {
-                            TrainingCardActionLabel(action: action, accentColorHex: training.accentColorHex)
+                            pill
                         }
                         .buttonStyle(.plain)
                     }
+                } else {
+                    pill
                 }
             }
         } else {
@@ -105,16 +107,28 @@ struct ExerciseLiveActivity: Widget {
 
 private func trainingPreview(_ phase: TrainingActivityState.Phase, queued: Bool = false,
                              paused: Bool = false) -> ExerciseActivityAttributes.ContentState {
-    let exercise = TrainingActivityState.Exercise(name: "Bench Press", weight: "42.5 kg", repetitions: 10, sets: 3)
+    let exercise = TrainingActivityState.Exercise(name: "Bench Press", weight: "42.5 kg", repetitions: 10, sets: 3,
+                                                  subtitle: "Medium grip")
     let next = TrainingActivityState.Exercise(name: "Dumbbell Row", weight: "24 kg", repetitions: 12, sets: 4)
+    let hasActiveExercise = phase == .series || phase == .seriesRest
     let resting = phase == .seriesRest || phase == .blockRest
+    let nextPhase: TrainingActivityState.Phase? = switch phase {
+    case .series: .seriesRest
+    case .seriesRest: .series
+    case .blockRest: queued ? .series : .choosingExercise
+    default: nil
+    }
     return .init(trainingSession: .init(
         sessionID: UUID(), revision: 0, phase: phase,
-        exercise: phase == .series || phase == .seriesRest ? exercise : nil, queued: queued ? next : nil,
+        exercise: hasActiveExercise ? exercise : nil, queued: queued ? next : nil,
         exerciseNumber: 1, exerciseCount: 4, setNumber: 2,
         clockStart: phase == .series || phase == .readyToFinish ? Date.now.addingTimeInterval(-38) : nil,
         restDeadline: resting ? Date.now.addingTimeInterval(84) : nil, pausedAt: paused ? .now : nil,
-        elapsedAtFinish: phase == .finished ? 2_487 : nil, accentColorHex: "B8A9FF"
+        elapsedAtFinish: phase == .finished ? 2_487 : nil, accentColorHex: "B8A9FF",
+        exerciseIcon: hasActiveExercise ? [.init(iconName: MuscleIcon.chest.rawValue, colorHex: "FF8800")] : nil,
+        nextPhase: nextPhase,
+        queuedExerciseIcon: phase == .blockRest && queued
+            ? [.init(iconName: MuscleIcon.back.rawValue, colorHex: "B8A9FF")] : nil
     ))
 }
 

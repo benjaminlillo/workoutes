@@ -71,47 +71,39 @@ struct TodayWorkoutPage: View {
     private func trainingCard(_ controller: PhoneTrainingController) -> some View {
         if let run = controller.run, run.isActive, run.isPhoneOwned == true {
             let state = TrainingActivityState(run: run, weightUnit: weightUnit, accentColorHex: theme.hex(for: .dark))
-            TrainingSessionCard(state: state) {
-                HStack(spacing: 8) {
-                    if let action = state.action {
-                        if action == .openTraining {
-                            NavigationLink {
-                                TrainingView(controller: controller)
-                            } label: {
-                                TrainingCardActionLabel(action: action, accentColorHex: state.accentColorHex)
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            Button {
-                                if action == .chooseExercise { navigation?.showExerciseCatalog() }
-                                else { controller.performCardAction(action, sessionID: state.sessionID, revision: state.revision) }
-                            } label: {
-                                TrainingCardActionLabel(action: action, accentColorHex: state.accentColorHex)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    if state.action != .openTraining {
-                        Spacer(minLength: 0)
+            TrainingSessionCard(state: state) { pill in
+                if let action = state.action {
+                    if action == .openTraining {
                         NavigationLink {
                             TrainingView(controller: controller)
                         } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.callout.weight(.semibold))
-                                .frame(width: 44, height: 44)
-                                .contentShape(.rect)
+                            pill
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Review Training")
+                    } else {
+                        Button {
+                            if action == .chooseExercise { navigation?.showExerciseCatalog() }
+                            else { controller.performCardAction(action, sessionID: state.sessionID, revision: state.revision) }
+                        } label: {
+                            pill
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
             .accessibilityIdentifier("homeTrainingSession")
-        } else {
+        } else if controller.hasActiveSession {
             TrainingEntryView(controller: controller)
                 .padding(.horizontal, 16)
                 .frame(minHeight: 52)
                 .statisticCardBackground(cornerRadius: 20)
+        } else {
+            TrainingSessionCard(planName: controller.plan.localizedName, idleAccentColorHex: theme.hex(for: .dark)) { pill in
+                Button(action: controller.start) { pill }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("startTraining")
+            }
+            .accessibilityIdentifier("homeTrainingSession")
         }
     }
 

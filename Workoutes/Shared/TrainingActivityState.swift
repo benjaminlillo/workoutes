@@ -14,6 +14,12 @@ nonisolated struct TrainingActivityState: Codable, Hashable {
         let weight: String
         let repetitions: Int
         let sets: Int
+        var subtitle: String? = nil
+    }
+
+    struct IconHighlight: Codable, Hashable {
+        let iconName: String
+        let colorHex: String
     }
 
     let sessionID: UUID
@@ -29,8 +35,9 @@ nonisolated struct TrainingActivityState: Codable, Hashable {
     let pausedAt: Date?
     let elapsedAtFinish: TimeInterval?
     let accentColorHex: String
-
-    var displayedExercise: Exercise? { phase == .blockRest ? queued : exercise }
+    var exerciseIcon: [IconHighlight]? = nil
+    var nextPhase: Phase? = nil
+    var queuedExerciseIcon: [IconHighlight]? = nil
 
     var action: Action? {
         if pausedAt != nil { return .resume }
@@ -41,6 +48,13 @@ nonisolated struct TrainingActivityState: Codable, Hashable {
         case .readyToFinish: return .openTraining
         case .finished: return nil
         }
+    }
+
+    func route(restHasEnded: Bool) -> TrainingActivityRoute {
+        if action == .chooseExercise || (restHasEnded && nextPhase == .choosingExercise) {
+            return .exercises
+        }
+        return .training
     }
 }
 

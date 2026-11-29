@@ -4,12 +4,14 @@ struct ExerciseMetricView: View {
     let systemImage: String
     let value: String
     let label: String
+    var compact = false
+    var labelColor: Color? = nil
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: compact ? 6 : 8) {
             Image(systemName: systemImage)
-                .font(.title3.weight(.semibold))
-                .frame(width: 24)
+                .font((compact ? Font.body : .title3).weight(.semibold))
+                .frame(width: compact ? 18 : 24)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(value)
@@ -19,7 +21,7 @@ struct ExerciseMetricView: View {
 
                 Text(label.uppercased())
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(labelColor.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }
         }

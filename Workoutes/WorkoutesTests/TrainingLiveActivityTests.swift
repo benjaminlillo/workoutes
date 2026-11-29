@@ -69,15 +69,27 @@ final class TrainingLiveActivityTests: XCTestCase {
 
     func testPhoneTrainingKeepsOneActivityFromSelectionThroughRestAndFinish() async throws {
         let f = try await fixture()
-        try f.phone.savePlan(.init(blocks: [.init(kind: .exercise, seconds: 0), .init(kind: .rest, seconds: 300),
+        let tag = Tag(name: "Chest", colorHex: "FF8800", iconName: MuscleIcon.chest.rawValue)
+        f.first.tags = [tag]
+        f.first.subtitle = "Medium grip"
+        f.second.tags = [Tag(name: "Back", colorHex: "B8A9FF", iconName: MuscleIcon.back.rawValue)]
+        try f.context.save()
+        let icon = TrainingActivityState.IconHighlight(iconName: MuscleIcon.chest.rawValue, colorHex: "FF8800")
+        let queuedIcon = TrainingActivityState.IconHighlight(iconName: MuscleIcon.back.rawValue, colorHex: "B8A9FF")
+        try f.phone.savePlan(.init(blocks: [.init(kind: .exercise, seconds: 120), .init(kind: .rest, seconds: 300),
                                             .init(kind: .exercise, seconds: 0)]))
 
         f.phone.start()
         await f.activity.waitForPendingUpdates()
         let live = try liveActivity()
-        XCTAssertEqual(live.content.state.training?.phase, .choosingExercise)
+        let initialState = try XCTUnwrap(live.content.state.training)
+        XCTAssertEqual(initialState.phase, .choosingExercise)
+        XCTAssertEqual(TrainingStagePill(state: initialState, accent: .purple).symbol, "plus")
+        XCTAssertEqual(TrainingStagePill(state: nil, accent: .purple).symbol, "play.fill")
 
-        func waitForPhase(_ phase: TrainingActivityState.Phase, shownExercise: String? = nil) async throws {
+        func waitForPhase(_ phase: TrainingActivityState.Phase, nextPhase: TrainingActivityState.Phase,
+                          activeExercise: String? = nil, queuedExercise: String? = nil,
+                          exerciseIcon: [TrainingActivityState.IconHighlight]? = nil) async throws {
             await f.activity.waitForPendingUpdates()
             let run = try XCTUnwrap(f.phone.run)
             let unit = WeightUnit(rawValue: UserDefaults.standard.string(forKey: "weightUnit") ?? "") ?? .metric
@@ -85,24 +97,88 @@ final class TrainingLiveActivityTests: XCTestCase {
             let state = TrainingActivityState(run: run, weightUnit: unit, accentColorHex: theme.hex(for: .dark))
             try await waitForContent(.init(trainingSession: state), in: live)
             XCTAssertEqual(live.content.state.training?.phase, phase)
-            XCTAssertEqual(live.content.state.training?.displayedExercise?.name, shownExercise)
+            XCTAssertEqual(live.content.state.training?.nextPhase, nextPhase)
+            XCTAssertEqual(live.content.state.training?.exercise?.name, activeExercise)
+            XCTAssertEqual(live.content.state.training?.queued?.name, queuedExercise)
+            XCTAssertEqual(live.content.state.training?.exerciseIcon, exerciseIcon)
+            XCTAssertEqual(TrainingStagePill(state: state, accent: .purple).symbol, "forward.end.fill")
+            if phase == .blockRest {
+                let expiredPill = TrainingStagePill(state: state, accent: .purple, restHasEnded: true)
+                XCTAssertEqual(expiredPill.symbol, nextPhase == .choosingExercise ? "plus" : "forward.end.fill")
+            }
             XCTAssertEqual(try liveActivity().id, live.id)
         }
 
         f.phone.select(f.first)
-        try await waitForPhase(.series, shownExercise: f.first.title)
+        try await waitForPhase(.series, nextPhase: .seriesRest, activeExercise: f.first.title, exerciseIcon: [icon])
+        XCTAssertEqual(live.content.state.training?.exercise?.subtitle, f.first.subtitle)
         f.phone.advance()
+        try await waitForPhase(.seriesRest, nextPhase: .series, activeExercise: f.first.title, exerciseIcon: [icon])
         f.phone.advance()
-        try await waitForPhase(.blockRest)
+        try await waitForPhase(.series, nextPhase: .blockRest, activeExercise: f.first.title, exerciseIcon: [icon])
+        f.phone.advance()
+        try await waitForPhase(.blockRest, nextPhase: .choosingExercise)
         XCTAssertNotNil(live.content.state.training?.restDeadline)
         f.phone.select(f.second)
-        try await waitForPhase(.blockRest, shownExercise: f.second.title)
+        try await waitForPhase(.blockRest, nextPhase: .series, queuedExercise: f.second.title)
+        let queuedState = try XCTUnwrap(live.content.state.training)
+        let queued = try XCTUnwrap(queuedState.queued)
+        let unit = WeightUnit(rawValue: UserDefaults.standard.string(forKey: "weightUnit") ?? "") ?? .metric
+        XCTAssertEqual(queued.weight, unit.label(for: f.second.weight))
+        XCTAssertEqual(queued.sets, f.second.numberOfSets)
+        XCTAssertEqual(queued.repetitions, f.second.reps)
+        XCTAssertEqual(queuedState.queuedExerciseIcon, [queuedIcon])
         f.phone.advance()
-        try await waitForPhase(.series, shownExercise: f.second.title)
+        try await waitForPhase(.series, nextPhase: .series, activeExercise: f.second.title, exerciseIcon: [queuedIcon])
+        XCTAssertNil(live.content.state.training?.queuedExerciseIcon)
         f.phone.finish(effort: nil)
         await f.activity.waitForPendingUpdates()
         try await waitForEnd(live)
         XCTAssertEqual(live.content.state.training?.phase, .finished)
+    }
+
+    func testTrainingCardKeepsTheSameHeightAcrossPhases() throws {
+        let exercise = TrainingActivityState.Exercise(name: "Press de banca inclinado con mancuernas",
+                                                      weight: "42,5 kg", repetitions: 10, sets: 3,
+                                                      subtitle: "Agarre medio")
+        let queued = TrainingActivityState.Exercise(name: "Remo con mancuerna", weight: "24 kg", repetitions: 12, sets: 3)
+        let phases: [TrainingActivityState.Phase] = [.choosingExercise, .series, .seriesRest, .blockRest, .readyToFinish, .finished]
+        let sizes: [DynamicTypeSize] = [.large, .accessibility3]
+        for size in sizes {
+            let idle = TrainingSessionCard(planName: "Entrenamiento diario") { $0 }
+                .frame(width: 320).dynamicTypeSize(size)
+            let idleImage = try XCTUnwrap(ImageRenderer(content: idle).uiImage)
+            if size == .large {
+                let attachment = XCTAttachment(image: idleImage)
+                attachment.name = "Training card · idle"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            let heights = try phases.map { phase in
+                let active = phase == .series || phase == .seriesRest
+                let rest = phase == .seriesRest || phase == .blockRest
+                let state = TrainingActivityState(
+                    sessionID: UUID(), revision: 0, phase: phase, exercise: active ? exercise : nil,
+                    queued: active || rest ? queued : nil, exerciseNumber: 1, exerciseCount: 4, setNumber: 2,
+                    clockStart: phase == .series ? .now : nil, restDeadline: rest ? .now.addingTimeInterval(120) : nil,
+                    pausedAt: nil, elapsedAtFinish: phase == .finished ? 4_000 : nil, accentColorHex: "B8A9FF",
+                    exerciseIcon: active ? [.init(iconName: MuscleIcon.chest.rawValue, colorHex: "FF8800")] : nil,
+                    nextPhase: phase == .series ? .seriesRest : (rest ? .series : nil),
+                    queuedExerciseIcon: phase == .blockRest ? [.init(iconName: MuscleIcon.back.rawValue, colorHex: "B8A9FF")] : nil
+                )
+                let card = TrainingSessionCard(state: state) { $0 }
+                    .frame(width: 320).dynamicTypeSize(size)
+                let image = try XCTUnwrap(ImageRenderer(content: card).uiImage)
+                if size == .large, active || rest || phase == .choosingExercise {
+                    let attachment = XCTAttachment(image: image)
+                    attachment.name = "Training card · \(phase.rawValue)"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+                return image.size.height
+            }
+            XCTAssertEqual(Set(heights + [idleImage.size.height]), [168], "\(size): \(heights)")
+        }
     }
 
     func testLocalActivitySurvivesTrackerStartAndFinishWithoutAnExerciseSelection() async throws {
