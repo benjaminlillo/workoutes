@@ -1,15 +1,19 @@
 import Foundation
 import HealthKit
 import Observation
+import OSLog
 import WatchKit
 
 @MainActor
 @Observable
 final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate {
     static let shared = WatchTrainingController()
+    private let workoutLog = Logger(subsystem: "benjaminlillo.Workoutes.watchkitapp", category: "Training")
     private(set) var archive: TrainingArchive
     private(set) var isBusy = false
     private(set) var isConnected = false
+    private(set) var isStartingOnPhone = false
+    private var mirroredMetrics = TrainingMetrics()
     var errorMessage: String?
     @ObservationIgnored private let store = TrainingStore()
     @ObservationIgnored private let healthStore = HKHealthStore()
@@ -25,9 +29,24 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
     @ObservationIgnored private var restorationTask: Task<Void, Never>?
     @ObservationIgnored private var isSavingHealth = false
     @ObservationIgnored private var finishedWorkout: HKWorkout?
+    @ObservationIgnored private var phoneStartTimeout: Task<Void, Never>?
+    @ObservationIgnored private var phoneRestRefresh: Task<Void, Never>?
+    @ObservationIgnored private var mirroredWorkout: HKWorkoutSession?
+    @ObservationIgnored private var mirroredBuilder: HKLiveWorkoutBuilder?
+    @ObservationIgnored private var mirroredCollection: Task<Void, Error>?
+    @ObservationIgnored private var isSavingMirroredWorkout = false
+    @ObservationIgnored private var isStoppingMirroredWorkout = false
+    @ObservationIgnored private var attemptedWorkoutRunID: UUID?
+    @ObservationIgnored private var requestedWorkoutAuthorization = false
+    @ObservationIgnored private var workoutAuthorization: Task<Void, Never>?
+    @ObservationIgnored private var receivedHealthKitLaunch = false
 
     var run: TrainingRun? { archive.current }
-    var canStart: Bool { !isBusy && session == nil && (run?.healthSaveError == nil || run?.healthSaveSkipped == true) }
+    var displayedRun: TrainingRun? {
+        guard run?.isActive != true, var mirrored = archive.mirroredPhoneRun else { return run }
+        if archive.watchWorkoutRunID == mirrored.id { mirrored.metrics = mirroredMetrics }
+        return mirrored
+    }
 
     override init() {
         do { archive = try store.read() }
@@ -38,11 +57,17 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
         }
         connection.onReachability = { [weak self] reachable in
             self?.isConnected = reachable
-            if reachable { self?.publishRestoredState() }
+            if reachable {
+                self?.requestPhoneState()
+                self?.publishRestoredState()
+            }
         }
         connection.onActivation = { [weak self] in self?.publishRestoredState() }
-        // A broken phone connection doesn't interrupt the workout or display repeated alerts.
-        connection.onError = { _ in }
+        connection.onError = { [weak self] message in
+            guard let self, self.isStartingOnPhone else { return }
+            self.resolvePhoneStart()
+            self.errorMessage = message
+        }
         connection.activate()
     }
 
@@ -55,7 +80,12 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
 
     private func restoreSession() async {
         isBusy = true
-        defer { isBusy = false; restored = true }
+        defer {
+            isBusy = false
+            restored = true
+            syncMirroredWorkout()
+            schedulePhoneRestRefresh()
+        }
         #if targetEnvironment(simulator)
         if archive.current == nil || archive.current?.isSimulatorPreview == true {
             if run?.isActive == true {
@@ -68,6 +98,24 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
         #endif
         do {
             let recovered = try await healthStore.recoverActiveWorkoutSession()
+            if let runID = archive.watchWorkoutRunID {
+                // This session must never enter the legacy HealthKit saving flow.
+                if let recovered, recovered.state != .ended {
+                    attemptedWorkoutRunID = runID
+                    attachMirroredWorkout(recovered)
+                    if recovered.state == .stopped {
+                        await saveMirroredWorkout(recovered, runID: runID)
+                    } else if mirroredBuilder?.startDate == nil, archive.mirroredPhoneRun?.id == runID {
+                        beginMirroredCollection(for: runID)
+                    }
+                } else {
+                    if let workout = try? await savedWorkout(for: runID) {
+                        storeWatchHealthResult(workout, runID: runID, effortSaved: false)
+                    }
+                    clearMirroredWorkout()
+                }
+                return
+            }
             if let recovered, archive.current != nil {
                 attach(recovered)
                 if run?.isActive == true {
@@ -105,6 +153,12 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
                 await refreshRecovery(for: run.id)
             }
         } catch {
+            if archive.watchWorkoutRunID != nil {
+                workoutLog.error("Couldn't recover the mirrored workout: \(error.localizedDescription, privacy: .public)")
+                clearMirroredWorkout()
+                return
+            }
+            guard archive.current != nil else { return }
             if archive.current?.isActive == true {
                 archive.current?.finish(effort: nil, at: .now)
                 archive.current?.healthSaveError = error.localizedDescription
@@ -115,68 +169,35 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
     }
 
     func handleLaunch() {
+        receivedHealthKitLaunch = true
         Task {
             await restore()
             if let context = connection.receivedContext() { await receive(context) }
+            requestPhoneState()
+            syncMirroredWorkout()
         }
     }
 
-    func startFromWatch() { Task { await start(plan: archive.plan) } }
-
-    private func authorize() async throws {
-        try await TrainingHealthAuthorization.request(using: healthStore)
-    }
-
-    private func start(plan: TrainingPlan, commandID: UUID? = nil) async {
-        guard !isBusy, run?.isActive != true else { publish(); return }
-        guard canStart else {
-            fail(String(localized: "Finish saving the previous workout before starting another one.")); return
-        }
-        isBusy = true
-        let previous = archive
-        defer { isBusy = false }
+    func startFromWatch() {
+        guard !isBusy, !isStartingOnPhone, displayedRun?.isActive != true else { return }
         do {
-            let date = Date.now
-            var next = try TrainingRun(plan: plan, at: date)
-            #if targetEnvironment(simulator)
-            next.isSimulatorPreview = true
-            next.healthSaveSkipped = true
-            next.startCommandID = commandID
-            archive.current = next
-            if let commandID { archive.handledCommands.append(commandID) }
-            try persist()
-            startTimer(); publish(durable: true)
-            #else
-            try await authorize()
-            // Recreate the start timestamp after the permission sheet, not before.
-            next = try TrainingRun(plan: plan, at: .now, id: next.id)
-            next.startCommandID = commandID
-            archive.current = next
-            if let commandID { archive.handledCommands.append(commandID) }
-            try persist()
-            let configuration = HKWorkoutConfiguration()
-            configuration.activityType = .traditionalStrengthTraining; configuration.locationType = .indoor
-            let session = try HKWorkoutSession(healthStore: healthStore, configuration: configuration)
-            attach(session)
-            collectionEnded = false
-            finishedWorkout = nil
-            try await builder?.addMetadata([HKMetadataKeySyncIdentifier: next.id.uuidString,
-                                            HKMetadataKeySyncVersion: 1,
-                                            HKMetadataKeyWorkoutBrandName: "Workoutes"])
-            session.startActivity(with: next.startedAt)
-            try await builder?.beginCollection(at: next.startedAt)
-            startTimer(); publish(durable: true)
-            Task { await connection.workoutChannel.reconnect() }
-            #endif
+            try connection.send(.init(kind: .command, command: .init(action: .start)), allowsWorkoutChannel: false)
+            isStartingOnPhone = true
+            phoneStartTimeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(TrainingCommand.phoneStartTimeout)) } catch { return }
+                guard let self else { return }
+                self.resolvePhoneStart()
+                self.errorMessage = String(localized: "Couldn't reach the iPhone.")
+            }
         } catch {
-            builder?.discardWorkout(); session?.end(); session = nil; builder = nil
-            archive = previous
-            // The same request also arrives through launch, context and live messaging.
-            // Remember failed attempts so dismissing an alert cannot replay them.
-            if let commandID { archive.handledCommands.append(commandID) }
-            try? persist()
-            fail(error.localizedDescription)
+            errorMessage = String(localized: "Couldn't reach the iPhone.")
         }
+    }
+
+    private func resolvePhoneStart() {
+        phoneStartTimeout?.cancel()
+        phoneStartTimeout = nil
+        isStartingOnPhone = false
     }
 
     private func attach(_ session: HKWorkoutSession) {
@@ -188,14 +209,23 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
     }
 
     func local(_ action: TrainingCommand.Action, effort: Int? = nil) {
-        guard let run else { return }
-        Task { await receive(.init(kind: .command, command: .init(action: action, runID: run.id, revision: run.revision, effort: effort))) }
+        guard let run = displayedRun else { return }
+        let envelope = TrainingEnvelope(kind: .command, command: .init(action: action, runID: run.id,
+                                                                       revision: run.revision, effort: effort))
+        if run.isPhoneOwned == true {
+            do { try connection.send(envelope, allowsWorkoutChannel: false) }
+            catch { errorMessage = String(localized: "Couldn't reach the iPhone.") }
+        } else {
+            Task { await receive(envelope) }
+        }
     }
 
     func refreshConnection() {
         connection.refresh()
+        requestPhoneState()
         Task {
             await restore()
+            syncMirroredWorkout()
             await connection.workoutChannel.reconnect()
             publish()
         }
@@ -207,11 +237,194 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
             // an archived workout as running before recovery has confirmed it.
             await restore()
             publish()
+            publishWatchHealthResult()
         }
+    }
+
+    private func requestPhoneState() {
+        try? connection.send(.init(kind: .requestSnapshot), allowsWorkoutChannel: false)
+    }
+
+    private func receivePhoneState(_ envelope: TrainingEnvelope) {
+        let previous = archive.mirroredPhoneRun
+        var next = archive
+        guard next.receivePhoneState(envelope) else { return }
+        do {
+            try store.write(next)
+            archive = next
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        if next.mirroredPhoneRun != nil { resolvePhoneStart() }
+        syncMirroredWorkout()
+        if run?.isActive != true, let previous, let current = next.mirroredPhoneRun,
+           current.enteredNewStage(since: previous) {
+            let restExpired = if let deadline = previous.restDeadline, let phaseStart = current.progress.phaseActualStartedAt {
+                phaseStart >= deadline
+            } else { false }
+            playFeedback(restExpired ? .notification : .click)
+        }
+        schedulePhoneRestRefresh()
+    }
+
+    private func schedulePhoneRestRefresh() {
+        phoneRestRefresh?.cancel()
+        phoneRestRefresh = nil
+        guard let run = archive.mirroredPhoneRun, run.pausedAt == nil,
+              let remaining = run.remaining(at: .now), remaining > 0 else { return }
+        phoneRestRefresh = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            // Refresh the authority when the deadline passes, even if iOS was suspended.
+            self?.requestPhoneState()
+        }
+    }
+
+    private func syncMirroredWorkout() {
+        #if !targetEnvironment(simulator)
+        // HealthKit records on the Watch. Only the phone can change the training stages.
+        let mirroredRun = run?.isActive == true ? nil : archive.mirroredPhoneRun
+        if let mirroredWorkout {
+            guard !isStoppingMirroredWorkout else { return }
+            if let mirroredRun, archive.watchWorkoutRunID == mirroredRun.id {
+                if mirroredRun.pausedAt != nil, mirroredWorkout.state == .running { mirroredWorkout.pause() }
+                if mirroredRun.pausedAt == nil, mirroredWorkout.state == .paused { mirroredWorkout.resume() }
+            } else if [.running, .paused].contains(mirroredWorkout.state) {
+                let end = archive.phoneWorkoutEnd.flatMap { $0.runID == archive.watchWorkoutRunID ? $0.date : nil }
+                let lastKnownDate = mirroredRun?.startedAt ?? archive.receivedPhoneStateDate ?? .now
+                let start = mirroredWorkout.startDate ?? .distantPast
+                isStoppingMirroredWorkout = true
+                mirroredWorkout.stopActivity(with: max(start, min(end ?? lastKnownDate, .now)))
+            }
+            return
+        }
+        guard let mirroredRun, attemptedWorkoutRunID != mirroredRun.id,
+              archive.watchHealthResult?.runID != mirroredRun.id,
+              HKHealthStore.isHealthDataAvailable(), workoutAuthorization == nil else { return }
+        if !requestedWorkoutAuthorization,
+           receivedHealthKitLaunch || WKApplication.shared().applicationState == .active {
+            requestedWorkoutAuthorization = true
+            workoutAuthorization = Task {
+                defer { workoutAuthorization = nil; syncMirroredWorkout() }
+                do { try await TrainingHealthAuthorization.request(using: healthStore) }
+                catch { workoutLog.error("Couldn't request workout authorization: \(error.localizedDescription, privacy: .public)") }
+            }
+            return
+        }
+        guard healthStore.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else { return }
+
+        attemptedWorkoutRunID = mirroredRun.id
+        do {
+            let configuration = HKWorkoutConfiguration()
+            configuration.activityType = .traditionalStrengthTraining
+            configuration.locationType = .indoor
+            let workout = try HKWorkoutSession(healthStore: healthStore, configuration: configuration)
+            var next = archive
+            next.watchWorkoutRunID = mirroredRun.id
+            try store.write(next)
+            archive = next
+            attachMirroredWorkout(workout)
+            beginMirroredCollection(for: mirroredRun.id)
+        } catch {
+            workoutLog.error("Couldn't start the mirrored workout: \(error.localizedDescription, privacy: .public)")
+        }
+        #endif
+    }
+
+    private func attachMirroredWorkout(_ workout: HKWorkoutSession) {
+        mirroredWorkout = workout
+        workout.delegate = self
+        let builder = workout.associatedWorkoutBuilder()
+        mirroredBuilder = builder
+        builder.dataSource = HKLiveWorkoutDataSource(healthStore: healthStore, workoutConfiguration: workout.workoutConfiguration)
+        builder.delegate = self
+        mirroredMetrics = metrics(from: builder.statistics(for:))
+    }
+
+    private func beginMirroredCollection(for runID: UUID) {
+        guard let workout = mirroredWorkout, let builder = mirroredBuilder else { return }
+        let start = Date.now
+        if [.notStarted, .prepared].contains(workout.state) { workout.startActivity(with: start) }
+        let collection = Task {
+            try await builder.addMetadata([HKMetadataKeySyncIdentifier: runID.uuidString, HKMetadataKeySyncVersion: 1,
+                                           HKMetadataKeyWorkoutBrandName: "Workoutes"])
+            try await builder.beginCollection(at: start)
+        }
+        mirroredCollection = collection
+        Task {
+            do { try await collection.value }
+            catch {
+                workoutLog.error("Couldn't collect Watch workout data: \(error.localizedDescription, privacy: .public)")
+                if mirroredWorkout === workout, !isStoppingMirroredWorkout { workout.end() }
+            }
+        }
+    }
+
+    private func saveMirroredWorkout(_ session: HKWorkoutSession, runID: UUID) async {
+        guard !isSavingMirroredWorkout, let builder = mirroredBuilder else { return }
+        isSavingMirroredWorkout = true
+        defer { isSavingMirroredWorkout = false; session.end() }
+        do {
+            let workout: HKWorkout
+            if let saved = try? await savedWorkout(for: runID) {
+                workout = saved
+            } else {
+                try await mirroredCollection?.value
+                guard let startedAt = builder.startDate, let end = session.endDate, end > startedAt else { return }
+                if builder.endDate == nil { try await builder.endCollection(at: end) }
+                guard let saved = try await builder.finishWorkout() else { return }
+                workout = saved
+            }
+            var effortSaved = false
+            if let end = archive.phoneWorkoutEnd, end.runID == runID, let effort = end.effort {
+                do { try await saveEffort(effort, for: runID, workout: workout); effortSaved = true }
+                catch { workoutLog.error("Couldn't save Watch workout effort: \(error.localizedDescription, privacy: .public)") }
+            }
+            storeWatchHealthResult(workout, runID: runID, effortSaved: effortSaved)
+        } catch {
+            workoutLog.error("Couldn't save the Watch workout: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func storeWatchHealthResult(_ workout: HKWorkout, runID: UUID, effortSaved: Bool) {
+        guard archive.watchHealthResult?.runID != runID else { return }
+        var recorded = metrics(from: workout.statistics(for:))
+        recorded.zones = workout.zoneGroup(for: HKQuantityType(.heartRate))?.zoneDurations.map {
+            .init(id: $0.zone.index, seconds: $0.duration)
+        } ?? []
+        archive.watchHealthResult = .init(runID: runID, workoutID: workout.uuid, metrics: recorded, effortSaved: effortSaved)
+        do { try store.write(archive) }
+        catch { workoutLog.error("Couldn't store the Watch workout result: \(error.localizedDescription, privacy: .public)") }
+        publishWatchHealthResult()
+    }
+
+    private func publishWatchHealthResult() {
+        guard let result = archive.watchHealthResult else { return }
+        try? connection.publish(.init(kind: .watchHealth, watchHealthResult: result), durable: true, replacesContext: false)
+    }
+
+    private func clearMirroredWorkout() {
+        mirroredWorkout = nil
+        mirroredBuilder = nil
+        mirroredCollection = nil
+        mirroredMetrics = TrainingMetrics()
+        isStoppingMirroredWorkout = false
+        archive.watchWorkoutRunID = nil
+        do { try store.write(archive) }
+        catch { workoutLog.error("Couldn't clear the mirrored workout: \(error.localizedDescription, privacy: .public)") }
     }
 
     private func receive(_ envelope: TrainingEnvelope) async {
         guard restored else { await restore(); await receive(envelope); return }
+        if envelope.kind == .phoneState {
+            receivePhoneState(envelope)
+            return
+        }
+        if envelope.kind == .failure {
+            resolvePhoneStart()
+            errorMessage = envelope.error
+            return
+        }
         if envelope.kind == .requestSnapshot {
             publish()
             for historical in archive.history {
@@ -228,10 +441,7 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
         }
         guard envelope.kind == .command, let command = envelope.command else { return }
         if archive.handledCommands.contains(command.id) { publish(); return }
-        if command.action == .start {
-            guard abs(command.createdAt.timeIntervalSinceNow) < 120, let plan = command.plan else { return }
-            await start(plan: plan, commandID: command.id); return
-        }
+        if command.action == .start { return }
         if command.action == .updateExercise {
             applyExerciseEdit(command)
             return
@@ -396,20 +606,7 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
             try persist() // Store the workout identity before attempting effort; retries cannot duplicate it.
             session?.end(); session = nil; builder = nil
             if let effort = run.effort, archive.current?.effortSaved != true {
-                let type = HKQuantityType(.workoutEffortScore)
-                guard healthStore.authorizationStatus(for: type) == .sharingAuthorized else {
-                    throw NSError(domain: "Training", code: 3, userInfo: [NSLocalizedDescriptionKey: String(localized: "Workout saved. Allow effort ratings in Health to save your training effort.")])
-                }
-                let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
-                    HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier,
-                                               allowedValues: ["\(run.id.uuidString):effort"])
-                ])
-                let existing = try await samples(type: type, predicate: predicate)
-                let sample = existing.first ?? HKQuantitySample(type: type, quantity: HKQuantity(unit: .appleEffortScore(), doubleValue: Double(effort)),
-                                                               start: workout.startDate, end: workout.endDate,
-                                                               metadata: [HKMetadataKeySyncIdentifier: "\(run.id.uuidString):effort", HKMetadataKeySyncVersion: 1])
-                if existing.isEmpty { try await healthStore.save(sample) }
-                try await healthStore.relateWorkoutEffortSample(sample, with: workout, activity: nil)
+                try await saveEffort(effort, for: run.id, workout: workout)
                 archive.current?.effortSaved = true
             }
             archive.current?.healthSaveError = nil; archive.current?.revision += 1
@@ -433,9 +630,28 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
     }
 
     private func savedWorkout(for run: TrainingRun) async throws -> HKWorkout? {
-        let predicate = HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier, allowedValues: [run.id.uuidString])
+        try await savedWorkout(for: run.id)
+    }
+    private func savedWorkout(for runID: UUID) async throws -> HKWorkout? {
+        let predicate = HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier, allowedValues: [runID.uuidString])
         return try await samples(type: HKObjectType.workoutType(), predicate: predicate).first as? HKWorkout
     }
+
+    private func saveEffort(_ effort: Int, for runID: UUID, workout: HKWorkout) async throws {
+        let type = HKQuantityType(.workoutEffortScore)
+        guard healthStore.authorizationStatus(for: type) == .sharingAuthorized else {
+            throw NSError(domain: "Training", code: 3, userInfo: [NSLocalizedDescriptionKey: String(localized: "Workout saved. Allow effort ratings in Health to save your training effort.")])
+        }
+        let identifier = "\(runID.uuidString):effort"
+        let predicate = HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier, allowedValues: [identifier])
+        let existing = try await samples(type: type, predicate: predicate)
+        let sample = existing.first ?? HKQuantitySample(type: type, quantity: HKQuantity(unit: .appleEffortScore(), doubleValue: Double(effort)),
+                                                       start: workout.startDate, end: workout.endDate,
+                                                       metadata: [HKMetadataKeySyncIdentifier: identifier, HKMetadataKeySyncVersion: 1])
+        if existing.isEmpty { try await healthStore.save(sample) }
+        try await healthStore.relateWorkoutEffortSample(sample, with: workout, activity: nil)
+    }
+
     private func samples(type: HKSampleType, predicate: NSPredicate) async throws -> [HKSample] {
         try await withCheckedThrowingContinuation { continuation in
             let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit,
@@ -486,18 +702,28 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
 
     private func updateMetrics() {
         guard let builder, archive.current != nil else { return }
-        let unit = HKUnit.count().unitDivided(by: .minute())
-        let heartRate = builder.statistics(for: HKQuantityType(.heartRate))
-        archive.current?.metrics.heartRate = heartRate?.mostRecentQuantity()?.doubleValue(for: unit)
-        archive.current?.metrics.averageHeartRate = heartRate?.averageQuantity()?.doubleValue(for: unit)
-        archive.current?.metrics.maximumHeartRate = heartRate?.maximumQuantity()?.doubleValue(for: unit)
-        archive.current?.metrics.activeCalories = builder.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
-        archive.current?.metrics.basalCalories = builder.statistics(for: HKQuantityType(.basalEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
+        let sampled = metrics(from: builder.statistics(for:))
+        archive.current?.metrics.heartRate = sampled.heartRate
+        archive.current?.metrics.averageHeartRate = sampled.averageHeartRate
+        archive.current?.metrics.maximumHeartRate = sampled.maximumHeartRate
+        archive.current?.metrics.activeCalories = sampled.activeCalories
+        archive.current?.metrics.basalCalories = sampled.basalCalories
         updateZones(builder.zoneGroup(for: HKQuantityType(.heartRate)))
         if Date.now.timeIntervalSince(lastMetricsPublish) >= 5 {
             lastMetricsPublish = .now
             do { try persist(); publish() } catch { errorMessage = error.localizedDescription }
         }
+    }
+    private func metrics(from statistics: (HKQuantityType) -> HKStatistics?) -> TrainingMetrics {
+        let unit = HKUnit.count().unitDivided(by: .minute())
+        let heartRate = statistics(HKQuantityType(.heartRate))
+        return TrainingMetrics(
+            heartRate: heartRate?.mostRecentQuantity()?.doubleValue(for: unit),
+            averageHeartRate: heartRate?.averageQuantity()?.doubleValue(for: unit),
+            maximumHeartRate: heartRate?.maximumQuantity()?.doubleValue(for: unit),
+            activeCalories: statistics(HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()),
+            basalCalories: statistics(HKQuantityType(.basalEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
+        )
     }
     private func updateZones(_ group: HKWorkoutZoneGroup?) {
         guard let group else { return }
@@ -507,8 +733,22 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
                                    from fromState: HKWorkoutSessionState, date: Date) {
         Task { @MainActor [weak self] in
-            if toState == .ended { self?.connection.workoutChannel.disconnected(workoutSession) }
-            guard let self, self.session === workoutSession else { return }
+            guard let self else { return }
+            if self.mirroredWorkout === workoutSession {
+                switch toState {
+                case .ended:
+                    self.clearMirroredWorkout()
+                    self.syncMirroredWorkout()
+                case .stopped:
+                    if let runID = self.archive.watchWorkoutRunID { await self.saveMirroredWorkout(workoutSession, runID: runID) }
+                    else { workoutSession.end() }
+                case .running, .paused: self.syncMirroredWorkout()
+                default: break
+                }
+                return
+            }
+            if toState == .ended { self.connection.workoutChannel.disconnected(workoutSession) }
+            guard self.session === workoutSession else { return }
             if toState == .stopped { await self.saveHealthWorkout() }
             if toState == .paused, self.archive.current?.isActive == true, self.archive.current?.pausedAt == nil {
                 self.archive.current?.togglePause(at: date); try? self.persist(); self.publish(durable: true)
@@ -520,6 +760,11 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
     }
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
         Task { @MainActor [weak self] in
+            if let self, self.mirroredWorkout === workoutSession {
+                self.workoutLog.error("Mirrored workout ended with an error: \(error.localizedDescription, privacy: .public)")
+                workoutSession.end()
+                return
+            }
             self?.connection.workoutChannel.disconnected(workoutSession)
             guard let self, self.session === workoutSession else { return }
             self.timer?.cancel()
@@ -538,15 +783,27 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
     nonisolated func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
     nonisolated func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
         Task { @MainActor [weak self] in
-            guard self?.builder === workoutBuilder else { return }
-            self?.updateMetrics()
+            guard let self else { return }
+            if self.mirroredBuilder === workoutBuilder {
+                var sampled = self.metrics(from: workoutBuilder.statistics(for:))
+                sampled.currentZone = self.mirroredMetrics.currentZone
+                sampled.zones = self.mirroredMetrics.zones
+                self.mirroredMetrics = sampled
+            } else if self.builder === workoutBuilder {
+                self.updateMetrics()
+            }
         }
     }
     nonisolated func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didUpdateWorkoutZone zoneUpdate: HKLiveWorkoutZoneUpdate) {
         Task { @MainActor [weak self] in
-            guard self?.builder === workoutBuilder, zoneUpdate.zoneGroup?.configuration.quantityType == HKQuantityType(.heartRate) else { return }
-            self?.archive.current?.metrics.currentZone = zoneUpdate.currentZoneDuration?.zone.index
-            self?.updateZones(zoneUpdate.zoneGroup)
+            guard let self, let group = zoneUpdate.zoneGroup, group.configuration.quantityType == HKQuantityType(.heartRate) else { return }
+            if self.mirroredBuilder === workoutBuilder {
+                self.mirroredMetrics.currentZone = zoneUpdate.currentZoneDuration?.zone.index
+                self.mirroredMetrics.zones = group.zoneDurations.map { .init(id: $0.zone.index, seconds: $0.duration) }
+            } else if self.builder === workoutBuilder {
+                self.archive.current?.metrics.currentZone = zoneUpdate.currentZoneDuration?.zone.index
+                self.updateZones(group)
+            }
         }
     }
 }

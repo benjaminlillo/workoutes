@@ -18,8 +18,7 @@ extension TrainingActivityState {
             },
             queued: queuedExercise.map { Exercise($0, unit: weightUnit) },
             exerciseNumber: run.exerciseNumber, exerciseCount: run.plan.exerciseCount, setNumber: run.seriesNumber,
-            clockStart: phase == .series ? run.progress.phaseStartedAt :
-                (phase == .readyToFinish ? run.startedAt.addingTimeInterval(run.pausedSeconds) : nil),
+            clockStart: run.sessionCardClockStart,
             restDeadline: run.restDeadline, pausedAt: run.pausedAt,
             elapsedAtFinish: run.endedAt.map { run.elapsed(at: $0) }, accentColorHex: accentColorHex,
             exerciseIcon: Self.iconHighlights(for: activeExercise), nextPhase: nextPhase,

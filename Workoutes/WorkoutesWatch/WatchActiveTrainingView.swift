@@ -108,6 +108,12 @@ private struct WatchTrainingProgressPage: View {
     private var displayedExercise: TrainingExercise? {
         showsQueuedExercise ? run.queuedExercise : run.currentResult?.exercise
     }
+    private var stageTime: String {
+        if let remaining = run.remaining(at: date) { return TrainingClock.label(remaining) }
+        if run.isPhoneOwned != true { return TrainingClock.label(run.phaseElapsed(at: date)) }
+        guard let start = run.sessionCardClockStart else { return "00:00" }
+        return TrainingClock.label((run.pausedAt ?? date).timeIntervalSince(start))
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -118,7 +124,7 @@ private struct WatchTrainingProgressPage: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(run.pausedAt != nil ? String(localized: "Paused") : (isResting ? String(localized: "Rest") : String(localized: "Training")))
                             .font(.system(size: compact ? 13 : 14, weight: .medium))
-                        Text(TrainingClock.label(run.remaining(at: date) ?? run.phaseElapsed(at: date)))
+                        Text(verbatim: stageTime)
                             .font(.system(size: compact ? 46 : 52, weight: .medium, design: .rounded))
                             .monospacedDigit()
                             .lineLimit(1).minimumScaleFactor(0.65)

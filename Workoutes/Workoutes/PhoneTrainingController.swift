@@ -1,15 +1,18 @@
 import Foundation
 import HealthKit
 import Observation
+import OSLog
 import SwiftData
 
 @MainActor
 @Observable
 final class PhoneTrainingController {
+    private let workoutLog = Logger(subsystem: "benjaminlillo.Workoutes", category: "Training")
     private(set) var archive: TrainingArchive
     private(set) var isConnected = false
     var errorMessage: String?
     @ObservationIgnored private let store: TrainingStore
+    @ObservationIgnored private let statePublisher: ((TrainingEnvelope) -> Void)?
     @ObservationIgnored private let commandSender: ((TrainingEnvelope) throws -> Void)?
     @ObservationIgnored private let connection = TrainingConnection()
     @ObservationIgnored private let healthStore = HKHealthStore()
@@ -30,19 +33,25 @@ final class PhoneTrainingController {
     var history: [TrainingRun] { archive.history.sorted { $0.startedAt > $1.startedAt } }
 
     init(store: TrainingStore? = nil, activate: Bool = true,
-         now: @escaping () -> Date = { .now }, commandSender: ((TrainingEnvelope) throws -> Void)? = nil) {
+         now: @escaping () -> Date = { .now }, statePublisher: ((TrainingEnvelope) -> Void)? = nil,
+         commandSender: ((TrainingEnvelope) throws -> Void)? = nil) {
         self.store = store ?? TrainingStore()
         self.now = now
+        self.statePublisher = statePublisher
         self.commandSender = commandSender
         do { archive = try self.store.read() }
         catch { archive = TrainingArchive(); errorMessage = String(localized: "Couldn't restore training: \(error.localizedDescription)") }
         connection.onReceive = { [weak self] in self?.receive($0) }
+        connection.onReply = { [weak self] envelope in
+            guard envelope.kind == .requestSnapshot || envelope.kind == .command else { return nil }
+            return self?.phoneStateEnvelope()
+        }
         connection.onReachability = { [weak self] reachable in
             self?.isConnected = reachable
             if reachable { self?.requestSnapshot() }
         }
         connection.onError = { [weak self] in self?.reportWatchError($0) }
-        connection.onActivation = { [weak self] in self?.publishPlan() }
+        connection.onActivation = { [weak self] in self?.publishPhoneState() }
         if activate {
             connection.workoutChannel.listen(using: healthStore)
             connection.activate()
@@ -72,20 +81,54 @@ final class PhoneTrainingController {
         guard plan.isValid else { throw TrainingFailure.invalidPlan }
         var next = archive; next.plan = plan
         try store.write(next); archive = next
-        // The phone owns the template; the active watch run keeps its original snapshot.
-        publishPlan()
+        publishPhoneState()
     }
 
     func start() {
-        guard !hasActiveSession else { return }
-        do {
-            try reconcilePhoneProgress()
-            var run = try TrainingRun(plan: plan, at: now())
-            run.isPhoneOwned = true
-            run.healthSaveSkipped = true
-            try commitPhoneRun(run, previous: nil)
-            exerciseActivity?.startTrainingActivity()
-        } catch { errorMessage = error.localizedDescription }
+        do { try startPhoneRun() }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    private func startPhoneRun(commandID: UUID? = nil) throws {
+        guard !hasActiveSession, commandID.map({ !archive.handledCommands.contains($0) }) ?? true else {
+            if let commandID, !archive.handledCommands.contains(commandID) {
+                var next = archive
+                next.rememberCommand(commandID)
+                try store.write(next)
+                archive = next
+            }
+            publishPhoneState()
+            return
+        }
+        try reconcilePhoneProgress()
+        var run = try TrainingRun(plan: plan, at: now())
+        run.isPhoneOwned = true
+        run.healthSaveSkipped = true
+        run.startCommandID = commandID
+        try commitPhoneRun(run, previous: nil)
+        exerciseActivity?.startTrainingActivity()
+        if commandID == nil { startWatchRecording(for: run.id) }
+    }
+
+    private func startWatchRecording(for runID: UUID) {
+        #if !targetEnvironment(simulator)
+        Task {
+            do {
+                try await connection.prepareForWorkoutStart()
+                guard run?.id == runID, hasActiveSession else { return }
+                // Health permission and Watch availability affect recording only.
+                try await TrainingHealthAuthorization.request(using: healthStore)
+                guard run?.id == runID, hasActiveSession else { return }
+                publishPhoneState()
+                let configuration = HKWorkoutConfiguration()
+                configuration.activityType = .traditionalStrengthTraining
+                configuration.locationType = .indoor
+                try await healthStore.startWatchApp(toHandle: configuration)
+            } catch {
+                workoutLog.error("Couldn't start Watch recording: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        #endif
     }
 
     func select(_ exercise: WorkoutExercise) {
@@ -143,12 +186,19 @@ final class PhoneTrainingController {
         connection.refresh()
         requestSnapshot()
     }
-    private func publishPlan() {
-        // Keep the persisted phone template available after activation/relaunch,
-        // including while the watch UI is asleep.
-        guard connection.isWatchInstalled else { return }
-        do { try connection.publish(.init(kind: .plan, plan: plan)) }
-        catch { reportWatchError(error.localizedDescription) }
+    func publishPhoneState(durable: Bool = false) {
+        // The plan and active session share one application context so either update
+        // leaves enough information for the Watch to catch up after reopening.
+        let envelope = phoneStateEnvelope()
+        if let statePublisher { statePublisher(envelope) }
+        else if connection.isWatchInstalled || connection.isReachable { try? connection.publish(envelope, durable: durable) }
+    }
+
+    private func phoneStateEnvelope() -> TrainingEnvelope {
+        let unit = WeightUnit(rawValue: UserDefaults.standard.string(forKey: "weightUnit") ?? "") ?? .metric
+        let active = hasActiveSession && ownsCurrentSession ? run?.watchSnapshot(usesPounds: unit == .imperial) : nil
+        let end = archive.history.last(where: { $0.isPhoneOwned == true }).flatMap(PhoneWorkoutEnd.init)
+        return .init(kind: .phoneState, sentAt: now(), run: active, plan: plan, phoneWorkoutEnd: end)
     }
     private func requestSnapshot() {
         guard isConnected else { return }
@@ -191,11 +241,12 @@ final class PhoneTrainingController {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    private func applyPhoneCommand(_ command: TrainingCommand) throws {
+    private func applyPhoneCommand(_ command: TrainingCommand, requiresCurrentRevision: Bool = false) throws {
         let date = now()
         try catchUpPhoneProgress(at: date)
         guard let previous = run, previous.isActive, previous.id == command.runID else { throw TrainingFailure.noSession }
-        if [.advance, .previousBlock, .undo, .clearQueuedExercise].contains(command.action), command.revision != previous.revision {
+        if requiresCurrentRevision || [.advance, .previousBlock, .undo, .clearQueuedExercise].contains(command.action),
+           command.revision != previous.revision {
             throw TrainingFailure.staleCommand
         }
         var updated = previous
@@ -245,6 +296,7 @@ final class PhoneTrainingController {
     private func commitPhoneRun(_ run: TrainingRun, previous: TrainingRun?) throws {
         var next = archive
         next.current = run
+        if previous == nil, let id = run.startCommandID { next.rememberCommand(id) }
         if !run.isActive {
             next.history.removeAll { $0.id == run.id }
             next.history.append(run)
@@ -256,6 +308,7 @@ final class PhoneTrainingController {
         defer {
             scheduleRestTransition()
             synchronizeActiveExercise()
+            publishPhoneState(durable: !run.isActive)
         }
         try reconcilePhoneProgress()
     }
@@ -275,8 +328,21 @@ final class PhoneTrainingController {
 
     // Also used by tests to deliver out-of-order, duplicate and restored snapshots.
     func receive(_ envelope: TrainingEnvelope) {
+        if envelope.kind == .requestSnapshot {
+            refreshPhoneProgress()
+            publishPhoneState()
+            return
+        }
+        if envelope.kind == .command, let command = envelope.command {
+            receiveWatchCommand(command)
+            return
+        }
         if envelope.kind == .failure {
             reportWatchError(envelope.error)
+            return
+        }
+        if envelope.kind == .watchHealth, let result = envelope.watchHealthResult {
+            receiveWatchHealthResult(result)
             return
         }
         guard envelope.kind == .snapshot, let incoming = envelope.run,
@@ -312,6 +378,44 @@ final class PhoneTrainingController {
             archive = next
             if archive.current?.id == incoming.id { synchronizeActiveExercise() }
         } catch { errorMessage = String(localized: "Couldn't save training: \(error.localizedDescription)") }
+    }
+
+    private func receiveWatchHealthResult(_ result: WatchHealthResult) {
+        let index = archive.history.firstIndex { $0.id == result.runID }
+        let current = run?.id == result.runID ? run : index.map { archive.history[$0] }
+        guard var updated = current, updated.isPhoneOwned == true, updated.healthWorkoutID == nil else { return }
+        updated.healthWorkoutID = result.workoutID
+        updated.healthSaveSkipped = false
+        updated.metrics = result.metrics
+        updated.effortSaved = result.effortSaved
+        var next = archive
+        if next.current?.id == updated.id { next.current = updated }
+        if let index { next.history[index] = updated }
+        do { try store.write(next); archive = next }
+        catch { errorMessage = String(localized: "Couldn't save training: \(error.localizedDescription)") }
+    }
+
+    private func receiveWatchCommand(_ command: TrainingCommand) {
+        let age = abs(now().timeIntervalSince(command.createdAt))
+        do {
+            switch command.action {
+            case .start where age < TrainingCommand.phoneStartTimeout:
+                try startPhoneRun(commandID: command.id)
+            case .advance, .pause, .previousBlock, .undo, .finish:
+                guard age < 30, ownsCurrentSession, hasActiveSession else {
+                    publishPhoneState()
+                    return
+                }
+                try applyPhoneCommand(command, requiresCurrentRevision: true)
+            default:
+                publishPhoneState()
+            }
+        } catch TrainingFailure.staleCommand, TrainingFailure.noSession {
+            publishPhoneState()
+        } catch {
+            publishPhoneState()
+            try? connection.send(.init(kind: .failure, error: error.localizedDescription), allowsWorkoutChannel: false)
+        }
     }
 
     private func reconcile(_ incoming: TrainingRun, previous: TrainingRun?, affectsCurrent: Bool? = nil) throws {

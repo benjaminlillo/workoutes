@@ -15,7 +15,7 @@ final class TrainingLiveActivityTests: XCTestCase {
         var context: ModelContext { container.mainContext }
     }
 
-    private func fixture() async throws -> Fixture {
+    private func fixture(statePublisher: ((TrainingEnvelope) -> Void)? = nil) async throws -> Fixture {
         for activity in Activity<ExerciseActivityAttributes>.activities {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
@@ -31,7 +31,7 @@ final class TrainingLiveActivityTests: XCTestCase {
         let store = TrainingStore(url: FileManager.default.temporaryDirectory.appending(path: "TrainingLiveActivityTests/\(UUID().uuidString).json"))
         // Not activating a connection doesn't disable WCSession.default, which
         // can remain reachable from another controller in the test host.
-        let phone = PhoneTrainingController(store: store, activate: false, commandSender: { envelope in
+        let phone = PhoneTrainingController(store: store, activate: false, statePublisher: statePublisher, commandSender: { envelope in
             XCTAssertEqual(envelope.command?.action, .advance)
             throw TrainingFailure.notConnected
         })
@@ -48,6 +48,12 @@ final class TrainingLiveActivityTests: XCTestCase {
 
     private func liveActivity() throws -> Activity<ExerciseActivityAttributes> {
         try XCTUnwrap(Activity<ExerciseActivityAttributes>.activities.first { $0.activityState == .active || $0.activityState == .stale })
+    }
+
+    private func trainingState(for run: TrainingRun) -> TrainingActivityState {
+        let unit = WeightUnit(rawValue: UserDefaults.standard.string(forKey: "weightUnit") ?? "") ?? .metric
+        let theme = ThemeColor.resolve(UserDefaults.standard.string(forKey: "appAccentColor"))
+        return TrainingActivityState(run: run, weightUnit: unit, accentColorHex: theme.hex(for: .dark))
     }
 
     private func waitForContent(_ expected: ExerciseActivityAttributes.ContentState, in activity: Activity<ExerciseActivityAttributes>) async throws {
@@ -68,7 +74,8 @@ final class TrainingLiveActivityTests: XCTestCase {
     }
 
     func testPhoneTrainingKeepsOneActivityFromSelectionThroughRestAndFinish() async throws {
-        let f = try await fixture()
+        var watch = TrainingArchive()
+        let f = try await fixture { _ = watch.receivePhoneState($0) }
         let tag = Tag(name: "Chest", colorHex: "FF8800", iconName: MuscleIcon.chest.rawValue)
         f.first.tags = [tag]
         f.first.subtitle = "Medium grip"
@@ -84,6 +91,7 @@ final class TrainingLiveActivityTests: XCTestCase {
         let live = try liveActivity()
         let initialState = try XCTUnwrap(live.content.state.training)
         XCTAssertEqual(initialState.phase, .choosingExercise)
+        XCTAssertEqual(watch.mirroredPhoneRun?.id, initialState.sessionID)
         XCTAssertEqual(TrainingStagePill(state: initialState, accent: .purple).symbol, "plus")
         XCTAssertEqual(TrainingStagePill(state: nil, accent: .purple).symbol, "play.fill")
 
@@ -92,11 +100,13 @@ final class TrainingLiveActivityTests: XCTestCase {
                           exerciseIcon: [TrainingActivityState.IconHighlight]? = nil) async throws {
             await f.activity.waitForPendingUpdates()
             let run = try XCTUnwrap(f.phone.run)
-            let unit = WeightUnit(rawValue: UserDefaults.standard.string(forKey: "weightUnit") ?? "") ?? .metric
-            let theme = ThemeColor.resolve(UserDefaults.standard.string(forKey: "appAccentColor"))
-            let state = TrainingActivityState(run: run, weightUnit: unit, accentColorHex: theme.hex(for: .dark))
+            let state = trainingState(for: run)
             try await waitForContent(.init(trainingSession: state), in: live)
             XCTAssertEqual(live.content.state.training?.phase, phase)
+            XCTAssertEqual(watch.mirroredPhoneRun?.id, state.sessionID)
+            XCTAssertEqual(watch.mirroredPhoneRun?.revision, state.revision)
+            XCTAssertEqual(watch.mirroredPhoneRun?.currentResult?.exercise.name, activeExercise)
+            XCTAssertEqual(watch.mirroredPhoneRun?.restDeadline, state.restDeadline)
             XCTAssertEqual(live.content.state.training?.nextPhase, nextPhase)
             XCTAssertEqual(live.content.state.training?.exercise?.name, activeExercise)
             XCTAssertEqual(live.content.state.training?.queued?.name, queuedExercise)
@@ -135,6 +145,50 @@ final class TrainingLiveActivityTests: XCTestCase {
         await f.activity.waitForPendingUpdates()
         try await waitForEnd(live)
         XCTAssertEqual(live.content.state.training?.phase, .finished)
+        XCTAssertNil(watch.mirroredPhoneRun)
+    }
+
+    func testWatchStartAndControlsUseThePhoneRunAndItsLiveActivity() async throws {
+        var watch = TrainingArchive()
+        let f = try await fixture { _ = watch.receivePhoneState($0) }
+        let start = TrainingCommand(action: .start)
+        f.phone.receive(.init(kind: .command, command: start))
+        await f.activity.waitForPendingUpdates()
+        let run = try XCTUnwrap(f.phone.run)
+        let live = try liveActivity()
+        XCTAssertTrue(f.phone.ownsCurrentSession)
+        XCTAssertEqual(run.startCommandID, start.id)
+        XCTAssertEqual(watch.mirroredPhoneRun?.id, run.id)
+        XCTAssertEqual(live.content.state.training?.sessionID, run.id)
+
+        f.phone.start()
+        let duplicateStart = TrainingCommand(action: .start)
+        f.phone.receive(.init(kind: .command, command: duplicateStart))
+        XCTAssertEqual(f.phone.run?.id, run.id)
+
+        f.phone.select(f.first)
+        let selected = try XCTUnwrap(watch.mirroredPhoneRun)
+        let advance = TrainingCommand(action: .advance, runID: selected.id, revision: selected.revision)
+        f.phone.receive(.init(kind: .command, command: advance))
+        f.phone.receive(.init(kind: .command, command: advance))
+        await f.activity.waitForPendingUpdates()
+        let rest = try XCTUnwrap(watch.mirroredPhoneRun)
+        XCTAssertEqual(rest.progress.stage, .seriesRest)
+        XCTAssertEqual(rest.currentResult?.sets.count, 1)
+        let expected = trainingState(for: try XCTUnwrap(f.phone.run))
+        try await waitForContent(.init(trainingSession: expected), in: live)
+        XCTAssertEqual(live.content.state.training?.phase, .seriesRest)
+        XCTAssertEqual(live.content.state.training?.restDeadline, rest.restDeadline)
+        XCTAssertEqual(try liveActivity().id, live.id)
+
+        f.phone.receive(.init(kind: .command, command: .init(action: .finish, runID: rest.id, revision: rest.revision)))
+        await f.activity.waitForPendingUpdates()
+        try await waitForEnd(live)
+        XCTAssertNil(watch.mirroredPhoneRun)
+        f.phone.receive(.init(kind: .command, command: start))
+        f.phone.receive(.init(kind: .command, command: duplicateStart))
+        XCTAssertFalse(f.phone.hasActiveSession)
+        XCTAssertEqual(f.phone.history.map(\.id), [run.id])
     }
 
     func testTrainingCardKeepsTheSameHeightAcrossPhases() throws {

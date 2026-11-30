@@ -4,6 +4,7 @@ import WatchConnectivity
 @MainActor
 final class TrainingConnection: NSObject, WCSessionDelegate {
     var onReceive: ((TrainingEnvelope) -> Void)?
+    var onReply: ((TrainingEnvelope) -> TrainingEnvelope?)?
     var onReachability: ((Bool) -> Void)?
     // Activation permits background transfers even when live messaging is unavailable.
     var onActivation: (() -> Void)?
@@ -88,9 +89,15 @@ final class TrainingConnection: NSObject, WCSessionDelegate {
     }
     private func sendWatchConnectivity(_ data: Data) async throws {
         guard let session, isWatchConnectivityReachable else { throw TrainingFailure.notConnected }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            session.sendMessage(["training": data], replyHandler: { _ in continuation.resume() },
+        let response = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data?, Error>) in
+            session.sendMessage(["training": data], replyHandler: { response in
+                continuation.resume(returning: response["training"] as? Data)
+            },
                                 errorHandler: { continuation.resume(throwing: $0) })
+        }
+        if let response, response.count < 1_000_000,
+           let envelope = try? JSONDecoder().decode(TrainingEnvelope.self, from: response) {
+            onReceive?(envelope)
         }
     }
     // Interactive commands are never queued for a later stage of the workout.
@@ -129,8 +136,29 @@ final class TrainingConnection: NSObject, WCSessionDelegate {
     }
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { receive(message, interactive: true) }
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
-        receive(message, interactive: true)
-        replyHandler([:])
+        guard let data = message["training"] as? Data, data.count < 1_000_000 else {
+            replyHandler([:])
+            return
+        }
+        // WatchConnectivity allows the reply to be sent asynchronously from any queue.
+        let reply = MessageReply(send: replyHandler)
+        Task { @MainActor [weak self] in
+            guard let self, let envelope = try? JSONDecoder().decode(TrainingEnvelope.self, from: data) else {
+                reply.send([:])
+                return
+            }
+            self.reportReachability()
+            self.onReceive?(envelope)
+            if let response = self.onReply?(envelope), let encoded = try? JSONEncoder().encode(response) {
+                reply.send(["training": encoded])
+            } else {
+                reply.send([:])
+            }
+        }
+    }
+
+    private struct MessageReply: @unchecked Sendable {
+        let send: ([String: Any]) -> Void
     }
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) { receive(applicationContext) }
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) { receive(userInfo) }

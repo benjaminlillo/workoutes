@@ -165,12 +165,43 @@ struct TrainingRun: Codable, Equatable, Identifiable, Sendable {
     func phaseElapsed(at date: Date) -> TimeInterval {
         max(0, (pausedAt ?? endedAt ?? date).timeIntervalSince(progress.phaseStartedAt))
     }
+    var sessionCardClockStart: Date? {
+        switch progress.stage {
+        case .series: progress.phaseStartedAt
+        case .readyToFinish: startedAt.addingTimeInterval(pausedSeconds)
+        default: nil
+        }
+    }
     var restDeadline: Date? {
         guard [.seriesRest, .blockRest].contains(progress.stage), let currentBlock else { return nil }
         return progress.phaseStartedAt.addingTimeInterval(TimeInterval(currentBlock.seconds))
     }
     func remaining(at date: Date) -> TimeInterval? {
         restDeadline.map { max(0, $0.timeIntervalSince(pausedAt ?? date)) }
+    }
+
+    func enteredNewStage(since previous: Self) -> Bool {
+        guard id == previous.id, revision > previous.revision else { return false }
+        return progress.stage != previous.progress.stage || progress.blockIndex != previous.progress.blockIndex
+            || progress.phaseActualStartedAt != previous.progress.phaseActualStartedAt
+            || currentResult?.sets.count != previous.currentResult?.sets.count
+    }
+
+    func watchSnapshot(usesPounds: Bool) -> Self {
+        var snapshot = self
+        // The Watch displays the current and queued exercises. Completion data and
+        // the full undo checkpoint stay on the iPhone.
+        snapshot.progress.results = currentResult.map { [$0] } ?? []
+        if !snapshot.progress.results.isEmpty {
+            snapshot.progress.results[0].exercise.historySnapshot = nil
+            snapshot.progress.results[0].exercise.usesPounds = usesPounds
+        }
+        snapshot.progress.queuedExercise?.exercise.historySnapshot = nil
+        snapshot.progress.queuedExercise?.exercise.usesPounds = usesPounds
+        snapshot.undo?.progress.results = []
+        snapshot.undo?.progress.queuedExercise = nil
+        snapshot.exerciseEditDates = nil
+        return snapshot
     }
 
     mutating func select(_ exercise: TrainingExercise, at date: Date) throws {

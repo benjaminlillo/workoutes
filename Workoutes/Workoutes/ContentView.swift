@@ -61,7 +61,10 @@ struct ContentView: View {
             }
             exerciseActivity.synchronize(exercises: exercises)
         }
-        .onChange(of: weightUnit) { exerciseActivity.synchronize(exercises: exercises) }
+        .onChange(of: weightUnit) {
+            exerciseActivity.synchronize(exercises: exercises)
+            training?.publishPhoneState()
+        }
         .task { await exerciseActivity.observeLiveActivityAuthorization() }
         .onOpenURL { url in
             guard let route = TrainingActivityRoute(url: url), training != nil else { return }

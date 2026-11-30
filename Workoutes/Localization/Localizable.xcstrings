@@ -2048,6 +2048,17 @@
       },
       "generatesSymbol": false
     },
+    "Couldn't reach the iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo conectar con el iPhone."
+          }
+        }
+      }
+    },
     "Couldn't recover the workout: %@": {
       "extractionState": "manual",
       "localizations": {
