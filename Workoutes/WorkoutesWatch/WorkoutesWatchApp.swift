@@ -34,8 +34,9 @@ struct WatchTrainingView: View {
     @State private var effort = 5
     var body: some View {
         Group {
-            if let run = controller.run, run.isActive {
-                WatchActiveTrainingView(run: run, isBusy: controller.isBusy,
+            if let run = controller.displayedRun, run.isActive {
+                WatchActiveTrainingView(run: run,
+                                        isBusy: controller.isBusy || (run.isPhoneOwned == true && !controller.isConnected),
                                         onAction: { controller.local($0) }, onFinish: {
                     if run.plan.asksForEffortRating { finishing = true }
                     else { controller.local(.finish) }
@@ -45,6 +46,7 @@ struct WatchTrainingView: View {
                 startScreen
             }
         }
+        .onChange(of: controller.displayedRun?.id) { _, _ in finishing = false }
         .sheet(isPresented: $recoveringHealthSave) {
             ScrollView {
                 if let error = controller.run?.healthSaveError {
@@ -67,7 +69,7 @@ struct WatchTrainingView: View {
                 Picker("Effort", selection: $effort) {
                     ForEach(1...10, id: \.self) { Text("\($0) / 10").tag($0) }
                 }
-                Button(controller.run?.isSimulatorPreview == true ? "Finish Preview" : "Finish and Save") {
+                Button(finishButtonTitle) {
                     finishing = false; controller.local(.finish, effort: effort)
                 }
                 Button("Skip Rating") { finishing = false; controller.local(.finish) }
@@ -77,6 +79,11 @@ struct WatchTrainingView: View {
         .alert("Training", isPresented: Binding(get: { controller.errorMessage != nil }, set: { if !$0 { controller.errorMessage = nil } })) {
             Button("OK", role: .cancel) { controller.errorMessage = nil }
         } message: { Text(controller.errorMessage ?? "") }
+    }
+
+    private var finishButtonTitle: LocalizedStringKey {
+        if controller.displayedRun?.isPhoneOwned == true { return "Finish Training" }
+        return controller.run?.isSimulatorPreview == true ? "Finish Preview" : "Finish and Save"
     }
 
     private var startScreen: some View {
@@ -105,8 +112,8 @@ struct WatchTrainingView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .disabled(controller.isBusy)
-            .opacity(controller.isBusy ? 0.45 : 1)
+            .disabled(controller.isBusy || controller.isStartingOnPhone)
+            .opacity(controller.isBusy || controller.isStartingOnPhone ? 0.45 : 1)
             .accessibilityLabel("Start Training")
             .accessibilityIdentifier("watchStartTraining")
         }

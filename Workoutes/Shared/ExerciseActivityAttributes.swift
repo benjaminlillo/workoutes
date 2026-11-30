@@ -23,6 +23,14 @@ nonisolated struct ExerciseActivityAttributes: ActivityAttributes {
         var elapsedSeconds: Double? = nil
         var isQueued: Bool? = nil
         var queuedExerciseNumber: Int? = nil
+        var training: TrainingActivityState? = nil
+    }
+}
+
+extension ExerciseActivityAttributes.ContentState {
+    nonisolated init(trainingSession: TrainingActivityState) {
+        self.init(exerciseID: "", title: "", subtitle: "", numberOfSets: 0, reps: 0, weight: 0,
+                  increaseLoadNextTime: false, training: trainingSession)
     }
 }
 

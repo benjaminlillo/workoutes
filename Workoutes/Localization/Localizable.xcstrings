@@ -425,6 +425,17 @@
         }
       }
     },
+    "%lld of %lld exercises": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld de %lld ejercicios"
+          }
+        }
+      }
+    },
     "%lld reps": {
       "extractionState": "manual",
       "localizations": {
@@ -1325,6 +1336,17 @@
       },
       "generatesSymbol": false
     },
+    "Blocks Complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloques completados"
+          }
+        }
+      }
+    },
     "Blocks": {
       "extractionState": "manual",
       "localizations": {
@@ -1883,6 +1905,23 @@
       },
       "generatesSymbol": false
     },
+    "Control Training": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control Training"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controlar entrenamiento"
+          }
+        }
+      }
+    },
     "Controls": {
       "extractionState": "manual",
       "localizations": {
@@ -2008,6 +2047,17 @@
         }
       },
       "generatesSymbol": false
+    },
+    "Couldn't reach the iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo conectar con el iPhone."
+          }
+        }
+      }
     },
     "Couldn't recover the workout: %@": {
       "extractionState": "manual",
@@ -4473,6 +4523,23 @@
       },
       "generatesSymbol": false
     },
+    "Next Series %lld of %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Series %lld of %lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siguiente serie %lld de %lld"
+          }
+        }
+      }
+    },
     "Next Week": {
       "extractionState": "manual",
       "localizations": {
@@ -5057,6 +5124,23 @@
       },
       "generatesSymbol": false
     },
+    "Paused · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused · %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En pausa · %@"
+          }
+        }
+      }
+    },
     "Pending This Week": {
       "localizations": {
         "es": {
@@ -5265,6 +5349,23 @@
       },
       "generatesSymbol": false
     },
+    "Queue an Exercise": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue an Exercise"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encolar un ejercicio"
+          }
+        }
+      }
+    },
     "Queue this exercise for the next available exercise block": {
       "extractionState": "manual",
       "localizations": {
@@ -5283,6 +5384,23 @@
       },
       "generatesSymbol": false
     },
+    "Queued": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queued"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En cola"
+          }
+        }
+      }
+    },
     "Queued for next exercise block": {
       "extractionState": "manual",
       "localizations": {
@@ -5300,6 +5418,23 @@
         }
       },
       "generatesSymbol": false
+    },
+    "Queued · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queued · %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En cola · %@"
+          }
+        }
+      }
     },
     "Queued · %lld series": {
       "extractionState": "manual",
@@ -5571,6 +5706,40 @@
       },
       "generatesSymbol": false
     },
+    "Rest Between Exercises": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rest Between Exercises"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descanso entre ejercicios"
+          }
+        }
+      }
+    },
+    "Rest Between Sets": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rest Between Sets"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descanso entre series"
+          }
+        }
+      }
+    },
     "Rest Block": {
       "extractionState": "manual",
       "localizations": {
@@ -5603,6 +5772,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "Descanso entre series"
+          }
+        }
+      }
+    },
+    "Rest Complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rest Complete"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descanso terminado"
+          }
+        }
+      }
+    },
+    "Rest Paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descanso en pausa"
           }
         }
       }
@@ -5714,6 +5911,23 @@
         }
       },
       "generatesSymbol": false
+    },
+    "Review Training": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Training"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver entrenamiento"
+          }
+        }
+      }
     },
     "Rotate to select a group. Drag the center to move the wheel.": {
       "extractionState": "manual",
@@ -5983,6 +6197,23 @@
         }
       },
       "generatesSymbol": false
+    },
+    "Series in Progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Series in Progress"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serie en curso"
+          }
+        }
+      }
     },
     "Session ID": {
       "extractionState": "manual",
@@ -6973,6 +7204,17 @@
       },
       "generatesSymbol": false
     },
+    "Total Duration": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duración total"
+          }
+        }
+      }
+    },
     "Total Calories": {
       "extractionState": "manual",
       "localizations": {
@@ -7072,6 +7314,23 @@
         }
       },
       "generatesSymbol": false
+    },
+    "Training is running, but the Live Activity couldn't start: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Training is running, but the Live Activity couldn't start: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El entrenamiento está en curso, pero no se pudo iniciar la Actividad en vivo: %@"
+          }
+        }
+      }
     },
     "Training Structure": {
       "extractionState": "manual",

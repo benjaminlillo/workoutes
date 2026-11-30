@@ -12,13 +12,13 @@ struct ContentView: View {
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .metric
     @State private var motivationalPull = MotivationalPullState()
     @State var navigation = ExerciseNavigation()
+    @State private var showsTraining = false
     
     var body: some View {
         @Bindable var exerciseActivity = exerciseActivity
         TabView(selection: $navigation.selectedTab) {
             Tab(value: AppTab.summary) {
                 SummaryView(pull: $motivationalPull, isTabSelected: navigation.selectedTab == .summary)
-                    .environment(navigation)
             } label: {
                 Image(systemName: "house.fill").accessibilityLabel("Summary")
             }
@@ -38,6 +38,7 @@ struct ContentView: View {
                 Image(systemName: "gearshape").accessibilityLabel("Settings")
             }
         }
+        .environment(navigation)
         .tabBarMinimizeBehavior(.never)
         .overlay {
             MotivationalPullOverlay(pull: motivationalPull)
@@ -60,8 +61,35 @@ struct ContentView: View {
             }
             exerciseActivity.synchronize(exercises: exercises)
         }
-        .onChange(of: weightUnit) { exerciseActivity.synchronize(exercises: exercises) }
+        .onChange(of: weightUnit) {
+            exerciseActivity.synchronize(exercises: exercises)
+            training?.publishPhoneState()
+        }
         .task { await exerciseActivity.observeLiveActivityAuthorization() }
+        .onOpenURL { url in
+            guard let route = TrainingActivityRoute(url: url), training != nil else { return }
+            switch route {
+            case .training:
+                navigation.selectedTab = .summary
+                showsTraining = true
+            case .exercises:
+                showsTraining = false
+                navigation.showExerciseCatalog()
+            }
+        }
+        .sheet(isPresented: $showsTraining) {
+            if let training {
+                NavigationStack {
+                    TrainingView(controller: training)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Close") { showsTraining = false }
+                            }
+                        }
+                }
+                .environment(navigation)
+            }
+        }
         .alert("Live Activity", isPresented: $exerciseActivity.showingLiveActivityPermissionAlert) {
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

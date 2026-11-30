@@ -47,6 +47,9 @@ final class ExerciseActivityController {
     private var localStartedAt: Date?
     private var localSessionID: String?
     var activeExerciseID: String? { currentTrainingResult?.exercise.id ?? localExerciseID }
+    var hasLiveActivityContent: Bool {
+        (training?.ownsCurrentSession == true && training?.hasActiveSession == true) || liveActivityExerciseID != nil
+    }
     var activeStartedAt: Date? {
         guard let result = currentTrainingResult, let run = training?.run else { return localStartedAt }
         return result.sets.first?.startedAt ?? run.progress.phaseActualStartedAt ?? run.progress.phaseStartedAt
@@ -173,7 +176,7 @@ final class ExerciseActivityController {
             try CatalogIdentity.backfill(in: context)
             if isActive(exercise) {
                 let finalState = try finalize(exercise, context: context)
-                enqueue { await self.finish(finalState: finalState) }
+                enqueue { await self.finishExerciseActivity(finalState: finalState) }
                 return
             }
             // Switching cancels the old attempt regardless of its duration.
@@ -213,6 +216,14 @@ final class ExerciseActivityController {
         if currentTrainingResult != nil, session != nil {
             do { try cancelSession() }
             catch { errorMessage = error.localizedDescription; return }
+        }
+        if let run = training?.run, run.isPhoneOwned == true, run.isActive {
+            await publish(trainingContent(for: run))
+            return
+        }
+        if let tracked = activity?.content.state.training {
+            let ended = training?.history.first { $0.id == tracked.sessionID && $0.endedAt != nil }
+            await finish(finalState: ended.map { trainingContent(for: $0) }, showSummary: liveActivityExerciseID == nil)
         }
         guard let id = liveActivityExerciseID else {
             if activity != nil { await finish() }
@@ -255,6 +266,11 @@ final class ExerciseActivityController {
         await pendingOperation?.value
     }
 
+    func startTrainingActivity() {
+        guard let run = training?.run, run.isActive, run.isPhoneOwned == true else { return }
+        requestActivityIfNeeded(for: trainingContent(for: run), userInitiated: true)
+    }
+
     func performLiveActivityAction(exerciseID: String, sessionID: String? = nil, complete: Bool, context: ModelContext) async throws {
         await waitForPendingUpdates()
         guard let sessionID, sessionID == activeSessionID,
@@ -269,7 +285,7 @@ final class ExerciseActivityController {
             try context.save()
             do {
                 let finalState = try finalize(exercise, context: context)
-                enqueue { await self.finish(finalState: finalState) }
+                enqueue { await self.finishExerciseActivity(finalState: finalState) }
             } catch { context.rollback(); restoreSession(); throw error }
         } else {
             exercise.increaseLoadNextTime.toggle()
@@ -283,7 +299,8 @@ final class ExerciseActivityController {
     private func restoreCurrentActivity() {
         guard liveActivitiesEnabled else { return }
         let activities = Activity<ExerciseActivityAttributes>.activities.filter(isRunning)
-        let restored = activities.first { $0.content.state.exerciseID == liveActivityExerciseID }
+        let restored = activities.first { $0.content.state.training?.sessionID == training?.run?.id && $0.content.state.training != nil }
+            ?? activities.first { $0.content.state.exerciseID == liveActivityExerciseID }
             ?? activities.first { $0.id == activity?.id } ?? activities.first
         if activity?.id != restored?.id {
             activity = restored
@@ -317,14 +334,22 @@ final class ExerciseActivityController {
         }
     }
 
-    private func finish(finalState: ExerciseActivityAttributes.ContentState? = nil) async {
+    private func finishExerciseActivity(finalState: ExerciseActivityAttributes.ContentState?) async {
+        guard training?.ownsCurrentSession != true || training?.hasActiveSession != true else { return }
+        await finish(finalState: finalState)
+    }
+
+    private func finish(finalState: ExerciseActivityAttributes.ContentState? = nil, showSummary: Bool = true) async {
         let previous = activity
         activity = nil
         if liveActivityStatus != .disabled { liveActivityStatus = .unavailable }
         stateObservation?.cancel()
         let finalContent = finalState.map { ActivityContent(state: $0, staleDate: nil) }
-        await previous?.end(finalContent, dismissalPolicy: finalState?.status == .done
-                            ? .after(Date.now.addingTimeInterval(2)) : .immediate)
+        let dismissal: ActivityUIDismissalPolicy
+        if showSummary, finalState?.training?.phase == .finished { dismissal = .after(now().addingTimeInterval(8)) }
+        else if finalState?.status == .done { dismissal = .after(now().addingTimeInterval(2)) }
+        else { dismissal = .immediate }
+        await previous?.end(finalContent, dismissalPolicy: dismissal)
     }
 
     private func updateActiveSession() {
@@ -383,15 +408,34 @@ final class ExerciseActivityController {
 
     private func publish(_ exercise: WorkoutExercise) async {
         guard liveActivityExerciseID == exercise.activityID, !exercise.isDeleted else { return }
-        let state = content(for: exercise)
-        requestActivityIfNeeded(for: exercise)
+        await publish(content(for: exercise))
+    }
+
+    private func trainingContent(for run: TrainingRun) -> ExerciseActivityAttributes.ContentState {
+        let unit = WeightUnit(rawValue: UserDefaults.standard.string(forKey: "weightUnit") ?? "") ?? .metric
+        let accent = ThemeColor.resolve(UserDefaults.standard.string(forKey: "appAccentColor"))
+        return .init(trainingSession: .init(run: run, weightUnit: unit, accentColorHex: accent.hex(for: .dark)))
+    }
+
+    private func activityContent(for state: ExerciseActivityAttributes.ContentState) -> ActivityContent<ExerciseActivityAttributes.ContentState> {
+        let deadline = state.training.flatMap { $0.pausedAt == nil ? $0.restDeadline : nil }
+        return ActivityContent(state: state, staleDate: deadline)
+    }
+
+    private func publish(_ state: ExerciseActivityAttributes.ContentState) async {
+        requestActivityIfNeeded(for: state)
         if liveActivityStatus == .active, let activity, isRunning(activity), state != activity.content.state {
-            await activity.update(ActivityContent(state: state, staleDate: nil))
+            await activity.update(activityContent(for: state))
         }
     }
 
     private func requestActivityIfNeeded(for exercise: WorkoutExercise, userInitiated: Bool = false) {
-        guard liveActivitiesEnabled, liveActivityExerciseID == exercise.activityID, !exercise.isDeleted else { return }
+        guard liveActivityExerciseID == exercise.activityID, !exercise.isDeleted else { return }
+        requestActivityIfNeeded(for: content(for: exercise), userInitiated: userInitiated)
+    }
+
+    private func requestActivityIfNeeded(for state: ExerciseActivityAttributes.ContentState, userInitiated: Bool = false) {
+        guard liveActivitiesEnabled else { return }
         guard areActivitiesAuthorized() else {
             if liveActivityStatus != .disabled { Self.logger.notice("Live Activities are disabled by iOS") }
             liveActivityStatus = .disabled
@@ -408,7 +452,7 @@ final class ExerciseActivityController {
         guard UIApplication.shared.applicationState != .background else { return }
         do {
             activity = try Activity.request(attributes: ExerciseActivityAttributes(),
-                                            content: ActivityContent(state: content(for: exercise), staleDate: nil), pushType: nil)
+                                            content: activityContent(for: state), pushType: nil)
             liveActivityStatus = .active
             showingLiveActivityPermissionAlert = false
             Self.logger.notice("iOS accepted the Live Activity request")
@@ -424,7 +468,9 @@ final class ExerciseActivityController {
                 retryActivityInForeground()
             default:
                 if userInitiated {
-                    errorMessage = String(localized: "Exercise is running, but the Live Activity couldn't start: \(error.localizedDescription)")
+                    errorMessage = state.training == nil
+                        ? String(localized: "Exercise is running, but the Live Activity couldn't start: \(error.localizedDescription)")
+                        : String(localized: "Training is running, but the Live Activity couldn't start: \(error.localizedDescription)")
                 }
             }
         }
@@ -437,7 +483,7 @@ final class ExerciseActivityController {
             for delay: Duration in [.milliseconds(250), .seconds(1), .seconds(2)] {
                 try? await Task.sleep(for: delay)
                 guard !Task.isCancelled, let self, self.liveActivityStatus == .unavailable,
-                      self.liveActivityExerciseID != nil, self.context != nil,
+                      self.hasLiveActivityContent, self.context != nil,
                       UIApplication.shared.applicationState == .active else { return }
                 // Read the current exercise again. It may have changed during the delay.
                 self.synchronize(exercises: [])

@@ -620,6 +620,185 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 1)
     }
 
+    func testPhoneOwnedTrainingPersistsAndCatchesUpWithoutSendingWatchCommands() throws {
+        let container = try container()
+        let context = container.mainContext
+        let first = WorkoutExercise(title: "Bench Press", subtitle: "", details: "", numberOfSets: 1,
+                                    reps: 8, increaseLoadNextTime: false, weight: 40)
+        let second = WorkoutExercise(title: "Row", subtitle: "", details: "", numberOfSets: 1,
+                                     reps: 10, increaseLoadNextTime: false, weight: 30)
+        context.insert(first)
+        context.insert(second)
+        try context.save()
+        let disk = store()
+        var clock = origin
+        let controller = PhoneTrainingController(store: disk, activate: false, now: { clock }, commandSender: { _ in
+            XCTFail("Phone-owned actions must never require the watch")
+        })
+        let activity = ExerciseActivityController(context: context, liveActivitiesEnabled: false)
+        controller.attach(context: context, exerciseActivity: activity)
+        try controller.savePlan(.init(blocks: [.init(kind: .exercise, seconds: 0), .init(kind: .rest, seconds: 30),
+                                               .init(kind: .exercise, seconds: 0)]))
+        controller.start()
+        XCTAssertTrue(controller.canControl)
+        XCTAssertEqual(controller.run?.progress.stage, .choosingExercise)
+
+        clock = date(5)
+        controller.select(first)
+        controller.select(second)
+        clock = date(15)
+        controller.advance()
+        let rest = try XCTUnwrap(controller.run)
+        XCTAssertEqual(rest.progress.stage, .blockRest)
+        XCTAssertEqual(rest.queuedExercise?.id, second.stableID)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 1)
+
+        clock = date(20)
+        controller.pause()
+        clock = date(65)
+        let reopened = PhoneTrainingController(store: disk, activate: false, now: { clock })
+        reopened.attach(context: context, exerciseActivity: activity)
+        XCTAssertEqual(reopened.run?.remaining(at: clock), 25)
+        reopened.pause()
+        let resumed = try XCTUnwrap(reopened.run)
+        clock = date(100)
+        reopened.performCardAction(.skipRest, sessionID: resumed.id, revision: resumed.revision)
+        XCTAssertEqual(reopened.run?.currentResult?.exercise.id, second.stableID)
+        XCTAssertEqual(reopened.run?.progress.stage, .series)
+        XCTAssertEqual(reopened.run?.currentResult?.sets.count, 0)
+        XCTAssertEqual(reopened.run?.progress.phaseStartedAt, date(90))
+
+        reopened.advance()
+        XCTAssertEqual(reopened.run?.progress.stage, .readyToFinish)
+        reopened.undo()
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 1)
+        reopened.advance()
+        reopened.finish(effort: 6)
+        XCTAssertEqual(try disk.read().history.first?.effort, 6)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 2)
+    }
+
+    func testWatchRestoresPhoneMirrorAndRejectsAnOlderSessionAfterFinish() throws {
+        var watch = TrainingArchive()
+        let legacy = try TrainingRun(plan: .daily, at: origin)
+        watch.current = legacy
+        var run = try TrainingRun(plan: .daily, at: date(5))
+        run.isPhoneOwned = true
+        let start = TrainingEnvelope(kind: .phoneState, sentAt: date(5), run: run, plan: .daily)
+        XCTAssertTrue(watch.receivePhoneState(start))
+        XCTAssertEqual(watch.current, legacy)
+        let data = try JSONEncoder().encode(watch)
+        watch = try JSONDecoder().decode(TrainingArchive.self, from: data)
+        XCTAssertEqual(watch.mirroredPhoneRun?.id, run.id)
+        XCTAssertTrue(watch.receivePhoneState(.init(kind: .phoneState, sentAt: date(10), plan: .daily)))
+        XCTAssertFalse(watch.receivePhoneState(start))
+        XCTAssertNil(watch.mirroredPhoneRun)
+        XCTAssertEqual(watch.current, legacy)
+    }
+
+    func testPhoneSendsTheExactWorkoutEndEvenAfterAnotherSessionStarts() throws {
+        var clock = origin
+        var watch = TrainingArchive()
+        let controller = PhoneTrainingController(store: store(), activate: false, now: { clock }, statePublisher: {
+            _ = watch.receivePhoneState($0)
+        })
+        controller.start()
+        let first = try XCTUnwrap(watch.mirroredPhoneRun)
+        clock = date(20)
+        controller.finish(effort: 6)
+        XCTAssertNil(watch.mirroredPhoneRun)
+        XCTAssertEqual(watch.phoneWorkoutEnd?.runID, first.id)
+        XCTAssertEqual(watch.phoneWorkoutEnd?.date, date(20))
+        XCTAssertEqual(watch.phoneWorkoutEnd?.effort, controller.run?.effort)
+
+        clock = date(30)
+        controller.start()
+        XCTAssertNotEqual(watch.mirroredPhoneRun?.id, first.id)
+        let restored = try JSONDecoder().decode(TrainingArchive.self, from: JSONEncoder().encode(watch))
+        XCTAssertEqual(restored.phoneWorkoutEnd?.runID, first.id)
+        XCTAssertEqual(restored.phoneWorkoutEnd?.date, date(20))
+    }
+
+    func testWatchHealthResultUpdatesOnlyTheMatchingPhoneWorkoutAndSurvivesRelaunch() throws {
+        let disk = store()
+        var clock = origin
+        let controller = PhoneTrainingController(store: disk, activate: false, now: { clock })
+        controller.start()
+        clock = date(20)
+        controller.finish(effort: 6)
+        let finished = try XCTUnwrap(controller.run)
+        clock = date(30)
+        controller.start()
+        let active = try XCTUnwrap(controller.run)
+
+        let workoutID = UUID()
+        let metrics = TrainingMetrics(averageHeartRate: 128, maximumHeartRate: 153, activeCalories: 63, basalCalories: 21)
+        controller.receive(.init(kind: .watchHealth, watchHealthResult: .init(runID: UUID(), workoutID: workoutID,
+                                                                              metrics: metrics, effortSaved: true)))
+        XCTAssertEqual(controller.history.count, 1)
+        XCTAssertNil(controller.history.first?.healthWorkoutID)
+        let result = WatchHealthResult(runID: finished.id, workoutID: workoutID, metrics: metrics, effortSaved: true)
+        controller.receive(.init(kind: .watchHealth, watchHealthResult: result))
+        controller.receive(.init(kind: .watchHealth, watchHealthResult: result))
+        XCTAssertEqual(controller.run, active)
+
+        let stored = try XCTUnwrap(disk.read().history.first)
+        XCTAssertEqual(stored.healthWorkoutID, workoutID)
+        XCTAssertEqual(stored.healthSaveSkipped, false)
+        XCTAssertTrue(stored.effortSaved)
+        XCTAssertEqual(stored.metrics, metrics)
+        XCTAssertEqual(stored.progress, finished.progress)
+        XCTAssertEqual(stored.revision, finished.revision)
+    }
+
+    func testWatchDetectsManualAndAutomaticStageChanges() throws {
+        var run = try makeRun()
+        let firstSeries = run.watchSnapshot(usesPounds: false)
+        try run.advance(at: date(40))
+        let rest = run.watchSnapshot(usesPounds: false)
+        XCTAssertTrue(rest.enteredNewStage(since: firstSeries))
+        XCTAssertFalse(rest.enteredNewStage(since: rest))
+        XCTAssertFalse(firstSeries.enteredNewStage(since: rest))
+
+        XCTAssertTrue(run.tick(at: date(160)))
+        let secondSeries = run.watchSnapshot(usesPounds: false)
+        XCTAssertTrue(secondSeries.enteredNewStage(since: rest))
+        let anotherRun = try makeRun().watchSnapshot(usesPounds: false)
+        XCTAssertFalse(secondSeries.enteredNewStage(since: anotherRun))
+
+        var noRest = try makeRun(rest: 0)
+        let previousSeries = noRest.watchSnapshot(usesPounds: false)
+        try noRest.advance(at: date(40))
+        XCTAssertEqual(noRest.progress.stage, previousSeries.progress.stage)
+        XCTAssertTrue(noRest.watchSnapshot(usesPounds: false).enteredNewStage(since: previousSeries))
+    }
+
+    func testWatchIgnoresQueueEditsAndPauseWhenDetectingStageChanges() throws {
+        var run = try makeRun()
+        let initial = run.watchSnapshot(usesPounds: false)
+        try run.select(exercise(id: "squat"), at: date(20))
+        XCTAssertFalse(run.watchSnapshot(usesPounds: false).enteredNewStage(since: initial))
+        try run.undoTransition(at: date(30))
+        run.togglePause(at: date(40))
+        run.togglePause(at: date(50))
+        XCTAssertNotEqual(run.progress.phaseStartedAt, initial.progress.phaseStartedAt)
+        XCTAssertFalse(run.watchSnapshot(usesPounds: true).enteredNewStage(since: initial))
+    }
+
+    func testWatchSnapshotDoesNotReplacePhoneOwnedTraining() throws {
+        let start = origin
+        let controller = PhoneTrainingController(store: store(), activate: false, now: { start })
+        controller.start()
+        let phoneID = controller.run?.id
+        var watchRun = try TrainingRun(plan: .daily, at: date(1))
+        controller.receive(.init(kind: .snapshot, run: watchRun))
+        XCTAssertEqual(controller.run?.id, phoneID)
+        watchRun.finish(effort: nil, at: date(2))
+        controller.receive(.init(kind: .snapshot, run: watchRun))
+        XCTAssertEqual(controller.run?.id, phoneID)
+        XCTAssertEqual(controller.history.map(\.id), [watchRun.id])
+    }
+
     func testPreviousBlockReconcilesReopenedCompletionWithoutDuplicatingHistory() throws {
         let container = try container()
         let context = container.mainContext

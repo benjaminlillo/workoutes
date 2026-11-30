@@ -9,7 +9,8 @@ struct TodayWorkoutPage: View {
     @Binding var isCloudDragging: Bool
 
     @Query(sort: \TagGroup.name) private var groups: [TagGroup]
-    @AppStorage(NextWorkoutNoteButton.storageKey) private var note = ""
+    @AppStorage("weightUnit") private var weightUnit: WeightUnit = .metric
+    @Environment(\.trainingController) private var training
     @AppStorage("appAccentColor") private var accentColorRawValue = ThemeColor.indigo.rawValue
     @Environment(ExerciseNavigation.self) private var navigation: ExerciseNavigation?
     @Environment(\.colorScheme) private var colorScheme
@@ -25,7 +26,6 @@ struct TodayWorkoutPage: View {
 
     var body: some View {
         let trained = Self.trainedGroupIDs(groups, completions: completions, week: week)
-        let noteText = note.trimmingCharacters(in: .whitespacesAndNewlines)
 
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -49,19 +49,9 @@ struct TodayWorkoutPage: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            if !noteText.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Next Workout Note").font(.headline)
-                    Text(noteText)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-                .statisticCardBackground(cornerRadius: 24)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("todayWorkoutNote")
+            if let training {
+                trainingCard(training)
+                    .layoutPriority(1)
             }
         }
         .padding(.top, 8)
@@ -74,6 +64,46 @@ struct TodayWorkoutPage: View {
             }
             guard !Task.isCancelled else { return }
             revealed = true
+        }
+    }
+
+    @ViewBuilder
+    private func trainingCard(_ controller: PhoneTrainingController) -> some View {
+        if let run = controller.run, run.isActive, run.isPhoneOwned == true {
+            let state = TrainingActivityState(run: run, weightUnit: weightUnit, accentColorHex: theme.hex(for: .dark))
+            TrainingSessionCard(state: state) { pill in
+                if let action = state.action {
+                    if action == .openTraining {
+                        NavigationLink {
+                            TrainingView(controller: controller)
+                        } label: {
+                            pill
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            if action == .chooseExercise { navigation?.showExerciseCatalog() }
+                            else { controller.performCardAction(action, sessionID: state.sessionID, revision: state.revision) }
+                        } label: {
+                            pill
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .accessibilityIdentifier("homeTrainingSession")
+        } else if controller.hasActiveSession {
+            TrainingEntryView(controller: controller)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+                .statisticCardBackground(cornerRadius: 20)
+        } else {
+            TrainingSessionCard(planName: controller.plan.localizedName, idleAccentColorHex: theme.hex(for: .dark)) { pill in
+                Button(action: controller.start) { pill }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("startTraining")
+            }
+            .accessibilityIdentifier("homeTrainingSession")
         }
     }
 

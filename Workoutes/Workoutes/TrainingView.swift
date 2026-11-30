@@ -17,16 +17,13 @@ struct TrainingEntryView: View {
             TrainingView(controller: controller)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "applewatch").font(.title2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(controller.hasActiveSession ? "Training in Progress" : "Train with Apple Watch").font(.headline)
-                    Text(controller.hasActiveSession ? controller.run?.phaseTitle ?? "" : String(localized: "Choose exercises as you go"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Image(systemName: "figure.strengthtraining.traditional").font(.title3)
+                Text(controller.hasActiveSession ? "Training in Progress" : "Training").font(.headline)
+                Spacer(minLength: 0)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("watchTrainingEntry")
+        .accessibilityIdentifier("trainingEntry")
     }
 }
 
@@ -34,6 +31,8 @@ struct TrainingView: View {
     @Bindable var controller: PhoneTrainingController
     @State private var editingPlan = false
     @State private var finishing = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ExerciseNavigation.self) private var navigation: ExerciseNavigation?
 
     var body: some View {
         List {
@@ -43,7 +42,7 @@ struct TrainingView: View {
                         TrainingSessionSummary(run: run, date: timeline.date)
                     }
                     .subtleFormRowShadow(.first)
-                    if !controller.isConnected {
+                    if !controller.canControl {
                         Label("Watch Controls Unavailable", systemImage: "applewatch")
                             .foregroundStyle(.secondary)
                             .subtleFormRowShadow(.middle)
@@ -54,47 +53,49 @@ struct TrainingView: View {
                         }
                     }
                     Button(run.pausedAt == nil ? "Pause Training" : "Resume Training") { controller.pause() }
-                        .disabled(!controller.isConnected)
+                        .disabled(!controller.canControl)
                         .subtleFormRowShadow(.middle)
                     if run.canAdvance {
                         Button(run.progress.stage == .series ? "Finish Series" : "Skip Rest") { controller.advance() }
-                            .disabled(!controller.isConnected)
+                            .disabled(!controller.canControl)
+                            .subtleFormRowShadow(.middle)
+                    }
+                    if run.canSelectExercise, let navigation {
+                        Button(run.progress.stage == .choosingExercise ? "Choose an Exercise" : "Queue an Exercise") {
+                            dismiss()
+                            navigation.showExerciseCatalog()
+                        }
+                        .disabled(!controller.canControl)
+                        .subtleFormRowShadow(.middle)
+                    }
+                    if run.canReturnToPreviousBlock {
+                        Button("Previous Block") { controller.previousBlock() }
+                            .disabled(!controller.canControl)
                             .subtleFormRowShadow(.middle)
                     }
                     if run.undo != nil {
                         Button("Undo Last Transition") { controller.undo() }
-                            .disabled(!controller.isConnected || run.pausedAt != nil)
+                            .disabled(!controller.canControl || run.pausedAt != nil)
                             .subtleFormRowShadow(.middle)
                     }
                     if run.queuedExercise != nil {
                         Button("Remove Queued Exercise") { controller.clearQueuedExercise() }
-                            .disabled(!controller.isConnected || run.pausedAt != nil)
+                            .disabled(!controller.canControl || run.pausedAt != nil)
                             .subtleFormRowShadow(.middle)
                     }
                     Button("Finish Training") {
                         if run.plan.asksForEffortRating { finishing = true }
                         else { controller.finish(effort: nil) }
                     }
-                        .disabled(!controller.isConnected)
+                        .disabled(!controller.canControl)
                         .subtleFormRowShadow(.last)
                 }
             } else {
                 Section {
                     Text(controller.plan.localizedName).font(.headline)
                         .subtleFormRowShadow(.first)
-                    #if targetEnvironment(simulator)
-                    Label("Simulator Preview · No Health recording", systemImage: "testtube.2")
-                        .font(.caption).foregroundStyle(.orange)
-                        .subtleFormRowShadow(.middle)
-                    #endif
-                    Text("\(controller.plan.exerciseCount) exercise blocks · choose exercises as you train")
-                        .foregroundStyle(.secondary)
-                        .subtleFormRowShadow(.middle)
-                    Button(controller.isStarting ? "Starting on Apple Watch…" : "Start Training on Apple Watch") {
-                        Task { await controller.start() }
-                    }
-                    .disabled(controller.isStarting)
-                    .accessibilityIdentifier("startWatchTraining")
+                    Button("Start Training") { controller.start() }
+                    .accessibilityIdentifier("startTraining")
                     .subtleFormRowShadow(.last)
                 }
             }
@@ -116,7 +117,7 @@ struct TrainingView: View {
             }
             Section("Structure") {
                 Button("Edit Training Structure") { editingPlan = true }
-                    .disabled(controller.hasActiveSession || controller.isStarting)
+                    .disabled(controller.hasActiveSession)
                     .subtleFormRowShadow(controller.plan.blocks.isEmpty ? .single : .first)
                 ForEach(Array(controller.plan.blocks.enumerated()), id: \.element.id) { index, block in
                     Label {
@@ -156,10 +157,15 @@ struct TrainingView: View {
         .navigationTitle("Training")
         .transparentNavigationChrome()
         .defaultScreenBackground()
-        .toolbar { Button { controller.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") } }
+        .toolbar {
+            if !controller.ownsCurrentSession, controller.hasActiveSession || controller.run?.healthSaveError != nil {
+                Button { controller.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            }
+        }
         .sheet(isPresented: $editingPlan) { TrainingPlanEditor(plan: controller.plan, save: controller.savePlan) }
         .sheet(isPresented: $finishing) {
-            TrainingFinishSheet(isSimulatorPreview: controller.run?.isSimulatorPreview == true) { effort in
+            TrainingFinishSheet(isSimulatorPreview: controller.run?.isSimulatorPreview == true,
+                                isPhoneOwned: controller.ownsCurrentSession) { effort in
                 controller.finish(effort: effort); finishing = false
             }
         }
@@ -290,7 +296,7 @@ struct TrainingPlanEditor: View {
                     }
                     .onDelete { plan.blocks.remove(atOffsets: $0) }
                     .onMove { plan.blocks.move(fromOffsets: $0, toOffset: $1) }
-                } header: { Text("Blocks") } footer: { Text("Choose exercises during training. Double-tap the watch to finish a set. Rest advances automatically.") }
+                } header: { Text("Blocks") }
                 Section {
                     Button("Add Exercise Block") { plan.blocks.append(.init(kind: .exercise, seconds: 120)) }
                         .subtleFormRowShadow(.first)
@@ -319,6 +325,7 @@ struct TrainingFinishSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var effort = 5
     var isSimulatorPreview = false
+    var isPhoneOwned = false
     let finish: (Int?) -> Void
     var body: some View {
         NavigationStack {
@@ -326,11 +333,13 @@ struct TrainingFinishSheet: View {
                 Section("How Hard Was Your Training?") {
                     Stepper("Effort: \(effort)/10", value: $effort, in: 1...10)
                         .subtleFormRowShadow(.first)
-                    Text(isSimulatorPreview ? "Preview results stay in Workoutes. Nothing is saved to Apple Health."
-                         : "This rating contributes to Apple's training load.").font(.caption).foregroundStyle(.secondary)
-                        .subtleFormRowShadow(.last)
+                    if !isPhoneOwned {
+                        Text(isSimulatorPreview ? "Preview results stay in Workoutes. Nothing is saved to Apple Health."
+                             : "This rating contributes to Apple's training load.").font(.caption).foregroundStyle(.secondary)
+                            .subtleFormRowShadow(.last)
+                    }
                 }
-                Button(isSimulatorPreview ? "Finish Preview" : "Finish and Save to Health") { finish(effort) }
+                Button(isPhoneOwned ? "Finish Training" : (isSimulatorPreview ? "Finish Preview" : "Finish and Save to Health")) { finish(effort) }
                     .subtleFormRowShadow(.first)
                 Button("Finish Without an Effort Rating") { finish(nil) }
                     .subtleFormRowShadow(.last)

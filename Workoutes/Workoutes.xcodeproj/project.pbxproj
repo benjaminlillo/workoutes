@@ -68,6 +68,13 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		00290BBF3003F840004D59FD /* Exceptions for "Workoutes" folder in "Workoutes" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 00290BAC3003F83F004D59FD /* Workoutes */;
+		};
 		A10000000000000000000006 /* Exceptions for "WorkoutesLiveActivity" folder in "WorkoutesLiveActivity" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -87,6 +94,9 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		00290BAF3003F83F004D59FD /* Workoutes */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				00290BBF3003F840004D59FD /* Exceptions for "Workoutes" folder in "Workoutes" target */,
+			);
 			path = Workoutes;
 			sourceTree = "<group>";
 		};
@@ -549,6 +559,7 @@
 				DEVELOPMENT_TEAM = 5QE8L87FLK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Workoutes/Info.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Workoutes uses the camera to take a photo for your workout or Exercises background.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Workoutes displays your strength workout metrics from Apple Watch.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Workoutes starts strength workouts on your Apple Watch to save to Apple Health.";
@@ -587,6 +598,7 @@
 				DEVELOPMENT_TEAM = 5QE8L87FLK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Workoutes/Info.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Workoutes uses the camera to take a photo for your workout or Exercises background.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Workoutes displays your strength workout metrics from Apple Watch.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Workoutes starts strength workouts on your Apple Watch to save to Apple Health.";
@@ -711,7 +723,7 @@
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Workoutes shows your heart rate, calories, heart rate zones and recovery during and after strength training.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Workoutes saves your strength workouts, calorie data and effort ratings to Apple Health.";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = benjaminlillo.Workoutes;
-				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -742,7 +754,7 @@
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Workoutes shows your heart rate, calories, heart rate zones and recovery during and after strength training.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Workoutes saves your strength workouts, calorie data and effort ratings to Apple Health.";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = benjaminlillo.Workoutes;
-				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

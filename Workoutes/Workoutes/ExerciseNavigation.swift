@@ -36,6 +36,13 @@ final class ExerciseNavigation {
     }
     var revealRequest: ExerciseRevealRequest?
 
+    func showExerciseCatalog() {
+        selectedGroup = nil
+        revealRequest = nil
+        isManagingTags = false
+        selectedTab = .exercises
+    }
+
     func showExercises(in group: TagGroup) {
         guard !group.isDeleted else { return }
         selectedGroup = group
