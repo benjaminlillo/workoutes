@@ -29,6 +29,8 @@ final class ExerciseNavigation {
     var selectedTab: AppTab = .summary
     var selectedGroup: TagGroup?
     var isManagingTags = false
+    var isGroupFilterExpanded = false
+    var groupFilterFrame: CGRect?
 
     var selectedGroupTagIDs: Set<PersistentIdentifier>? {
         guard let selectedGroup, !selectedGroup.isDeleted else { return nil }

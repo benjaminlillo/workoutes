@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class ExerciseGroupBarTests: XCTestCase {
-    func testScrollableGroupBarAndExternalFilterChanges() async throws {
+    func testFilterTransitionWithExternalGroupChanges() async throws {
         let store = try ModelContainer(for: Workout.self, Tag.self, WorkoutExercise.self, ExerciseSession.self, ExerciseCompletion.self,
                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let definitions: [(String, String, MuscleIcon)] = [
@@ -46,7 +46,6 @@ final class ExerciseGroupBarTests: XCTestCase {
 
         let transition = try XCTUnwrap(findTransition(in: try XCTUnwrap(window.rootViewController).view))
         let list = try XCTUnwrap(findList(in: try XCTUnwrap(window.rootViewController).view))
-        XCTAssertNotNil(findHorizontalScroll(in: window), "Keep scroll content mounted while the glass is compact")
         // Intermediate filter selections must share one bounded exit.
         transition.duration = 0.3
         navigation.selectedGroup = filterGroups[0]
@@ -131,88 +130,36 @@ final class ExerciseGroupBarTests: XCTestCase {
         try snapshot(window, name: "empty")
     }
 
-    func testExpansionScrollAndCollapsePreserveSelection() async throws {
+    func testFilterCloudScrollsAndPreservesSelectionAcrossReopen() async throws {
         let store = try ModelContainer(for: Workout.self, Tag.self, WorkoutExercise.self, ExerciseSession.self, ExerciseCompletion.self,
                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let groups = (0..<16).map { TagGroup(name: "Group \($0)", colorHex: "3268E6", iconName: "biceps") }
+        let groups = (0..<30).map { TagGroup(name: "Group \($0)", colorHex: "3268E6", iconName: "biceps") }
         for group in groups { store.mainContext.insert(group) }
         try store.mainContext.save()
-        let state = FilterState()
-        state.selection = groups[12].persistentModelID
+        let filter = FilterState()
+        filter.selection = groups[12].persistentModelID
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView:
-            ExerciseGroupBar(groups: groups,
-                selection: Binding(get: { state.selection }, set: { state.selection = $0 }),
-                isExpanded: Binding(get: { state.expanded }, set: { state.expanded = $0 }))
-                .padding(20).frame(maxHeight: .infinity, alignment: .bottom)
+            ExerciseGroupFilter(groups: groups,
+                selection: Binding(get: { filter.selection }, set: { filter.selection = $0 }),
+                isExpanded: Binding(get: { filter.expanded }, set: { filter.expanded = $0 }))
                 .modelContainer(store))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertNotNil(findHorizontalScroll(in: window), "Collapsing must preserve the scroll view for a continuous transition")
-        state.expanded = true
-        try await Task.sleep(for: .milliseconds(500))
-        let horizontal = try XCTUnwrap(findHorizontalScroll(in: window))
-        XCTAssertGreaterThan(horizontal.contentOffset.x, 0, "Opening must reveal the selected group")
-        horizontal.setContentOffset(.zero, animated: false)
-        XCTAssertEqual(state.selection, groups[12].persistentModelID, "Scrolling must not change the filter")
-        for (name, style) in [("expanded-light", UIUserInterfaceStyle.light), ("expanded-dark", .dark)] {
-            window.overrideUserInterfaceStyle = style
-            try await Task.sleep(for: .milliseconds(300))
-            try snapshot(window, name: name)
-        }
-        state.expanded = false
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertNotNil(findHorizontalScroll(in: window), "Collapsing must preserve the scroll view for a continuous transition")
-        XCTAssertEqual(state.selection, groups[12].persistentModelID)
-        state.selection = nil
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertFalse(state.expanded, "External filter resets must not expand the control")
-    }
+        XCTAssertNil(findCloudScroll(in: window))
+        filter.expanded = true
+        try await waitFor { self.findCloudScroll(in: window) != nil }
+        let cloud = try XCTUnwrap(findCloudScroll(in: window))
+        cloud.setContentOffset(CGPoint(x: 0, y: cloud.contentSize.height - cloud.bounds.height), animated: false)
+        XCTAssertGreaterThan(cloud.contentOffset.y, 0)
+        XCTAssertEqual(filter.selection, groups[12].persistentModelID)
 
-    func testAnimatedGlassKeepsItsScrollViewAcrossInterruptions() async throws {
-        let store = try ModelContainer(for: Workout.self, Tag.self, WorkoutExercise.self, ExerciseSession.self, ExerciseCompletion.self,
-                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let groups = (0..<12).map { TagGroup(name: "Group \($0)", colorHex: "3268E6", iconName: "biceps") }
-        for group in groups { store.mainContext.insert(group) }
-        try store.mainContext.save()
-        let state = FilterState()
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView:
-            ZStack {
-                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
-                ExerciseGroupBar(groups: groups,
-                    selection: Binding(get: { state.selection }, set: { state.selection = $0 }),
-                    isExpanded: Binding(get: { state.expanded }, set: { state.expanded = $0 }))
-                    .padding(20).padding(.bottom, 80)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-            }.modelContainer(store))
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        try await Task.sleep(for: .seconds(1))
-        let scroll = try XCTUnwrap(findHorizontalScroll(in: window))
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            window.overrideUserInterfaceStyle = style
-            try await Task.sleep(for: .milliseconds(500))
-            state.expanded = true
-            try await Task.sleep(for: .milliseconds(800))
-            XCTAssertTrue(findHorizontalScroll(in: window) === scroll)
-            state.selection = groups[2].persistentModelID
-            state.expanded = false
-            try await Task.sleep(for: .milliseconds(800))
-            state.expanded = true
-            try await Task.sleep(for: .milliseconds(120))
-            state.expanded = false
-            try await Task.sleep(for: .milliseconds(120))
-            state.expanded = true
-            try await Task.sleep(for: .milliseconds(800))
-            XCTAssertTrue(findHorizontalScroll(in: window) === scroll,
-                          "Interruptions must animate the existing surface, not replace its contents")
-            state.expanded = false
-            try await Task.sleep(for: .milliseconds(800))
-        }
+        filter.expanded = false
+        try await waitFor { self.findCloudScroll(in: window) == nil }
+        filter.expanded = true
+        try await waitFor { self.findCloudScroll(in: window) != nil }
+        XCTAssertEqual(filter.selection, groups[12].persistentModelID)
     }
 
     @Observable
@@ -221,10 +168,10 @@ final class ExerciseGroupBarTests: XCTestCase {
         var expanded = false
     }
 
-    private func findHorizontalScroll(in view: UIView) -> UIScrollView? {
+    private func findCloudScroll(in view: UIView) -> UIScrollView? {
         if let scroll = view as? UIScrollView,
-           scroll.contentSize.width > scroll.bounds.width + 44 { return scroll }
-        return view.subviews.compactMap { findHorizontalScroll(in: $0) }.first
+           scroll.contentSize.height > scroll.bounds.height + 44 { return scroll }
+        return view.subviews.compactMap { findCloudScroll(in: $0) }.first
     }
 
     private func findList(in view: UIView) -> UICollectionView? {

@@ -13,7 +13,6 @@ struct TodayWorkoutPage: View {
     @Environment(\.trainingController) private var training
     @AppStorage("appAccentColor") private var accentColorRawValue = ThemeColor.indigo.rawValue
     @Environment(ExerciseNavigation.self) private var navigation: ExerciseNavigation?
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -98,12 +97,14 @@ struct TodayWorkoutPage: View {
                 .frame(minHeight: 52)
                 .statisticCardBackground(cornerRadius: 20)
         } else {
-            TrainingSessionCard(planName: controller.plan.localizedName, idleAccentColorHex: theme.hex(for: .dark)) { pill in
-                Button(action: controller.start) { pill }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("startTraining")
+            Button(action: controller.start) {
+                Label("Start Training", systemImage: "play.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .accessibilityIdentifier("homeTrainingSession")
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .accessibilityIdentifier("startTraining")
         }
     }
 
@@ -155,45 +156,28 @@ struct TodayWorkoutPage: View {
 
     private func pill(_ group: TagGroup, isTrained: Bool) -> some View {
         let tint = groupColor(group, isTrained: isTrained)
-        let intensity = colorScheme == .dark ? 0.48 : 0.36
-        return groupButton(group, isTrained: isTrained) {
+        return WorkoutGroupCapsule(glow: tint, action: { openExercises(for: group) }) {
             groupLabel(group, tint: tint)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(2)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(minHeight: 52)
-                .contentShape(.capsule)
         }
-            .glassEffect(.regular, in: .capsule)
-            .background {
-                if let tint {
-                    EllipticalGradient(stops: [
-                        .init(color: tint.opacity(intensity), location: 0),
-                        .init(color: tint.opacity(intensity * 0.5), location: 0.42),
-                        .init(color: tint.opacity(intensity * 0.1), location: 0.76),
-                        .init(color: tint.opacity(0), location: 1)
-                    ])
-                    .frame(maxWidth: 180)
-                    .padding(.horizontal, -12)
-                    .padding(.vertical, -16)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-            }
+        .accessibilityLabel(Text(verbatim: group.name))
+        .accessibilityValue(isTrained ? Text("Trained This Week") : Text("Pending This Week"))
     }
 
     private func groupButton<Label: View>(_ group: TagGroup, isTrained: Bool,
                                          @ViewBuilder label: () -> Label) -> some View {
         Button {
-            showsGroups = false
-            navigation?.showExercises(in: group)
+            openExercises(for: group)
         } label: {
             label()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: group.name))
         .accessibilityValue(isTrained ? Text("Trained This Week") : Text("Pending This Week"))
+    }
+
+    private func openExercises(for group: TagGroup) {
+        showsGroups = false
+        navigation?.showExercises(in: group)
     }
 
     private func groupLabel(_ group: TagGroup, tint: Color?) -> some View {
@@ -212,12 +196,15 @@ struct TodayWorkoutPage: View {
     }
 }
 
-private struct WorkoutGroupCloud<PillContent: View>: View {
+struct WorkoutGroupCloud<PillContent: View>: View {
     let groups: [TagGroup]
     let theme: ThemeColor
     let isInteractive: Bool
     let revealed: Bool
-    @Binding var isDragging: Bool
+    var isDragging: Binding<Bool>? = nil
+    var filterOrigin: CGPoint? = nil
+    var filterViewport: CGRect? = nil
+    var onBackgroundTap: (() -> Void)? = nil
     @ViewBuilder let capsule: (TagGroup) -> PillContent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulls: [WorkoutGroupCloudPull] = []
@@ -229,7 +216,7 @@ private struct WorkoutGroupCloud<PillContent: View>: View {
         let samples = pulls
         let returnDuration = 0.62
         WorkoutGroupCloudLayout {
-            WorkoutGroupCloudTexture(theme: theme)
+            texture
                 .offset(WorkoutGroupCloudPull.cloudOffset(for: samples))
                 .animation(reduceMotion ? nil : .smooth(duration: samples.isEmpty ? returnDuration : 0.32), value: samples)
 
@@ -244,11 +231,8 @@ private struct WorkoutGroupCloud<PillContent: View>: View {
                         content
                     }
                 }
-                .opacity(revealed || reduceMotion ? 1 : 0)
-                .offset(y: revealed || reduceMotion ? 0 : 8)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.28).delay(Double(min(index, 12)) * 0.035),
-                           value: revealed)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { capsuleFrames[id] = $0 }
+                .modifier(WorkoutGroupEntrance(index: index, revealed: revealed, origin: filterOrigin))
                 .contentShape(.capsule)
                 .visualEffect { content, geometry in
                     guard !samples.isEmpty else { return content.offset(.zero) }
@@ -266,6 +250,13 @@ private struct WorkoutGroupCloud<PillContent: View>: View {
         .coordinateSpace(name: space)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cloudFrame = $0 }
         .background {
+            if let onBackgroundTap {
+                Color.clear.contentShape(.rect)
+                    .onTapGesture(perform: onBackgroundTap)
+                    .accessibilityHidden(true)
+            }
+        }
+        .background {
             WorkoutGroupDrag(isEnabled: isInteractive && (revealed || reduceMotion),
                              targetAt: dragTarget, update: updatePulls)
         }
@@ -275,7 +266,15 @@ private struct WorkoutGroupCloud<PillContent: View>: View {
         .onDisappear { updatePulls([]) }
     }
 
+    private var texture: some View {
+        WorkoutGroupCloudTexture(theme: theme)
+            .opacity(filterOrigin == nil || revealed ? 1 : 0)
+            .animation(.easeOut(duration: 0.21), value: filterOrigin != nil && revealed)
+            .allowsHitTesting(false)
+    }
+
     private func dragTarget(at point: CGPoint, excluding occupiedGroups: Set<String>) -> WorkoutGroupDragTarget? {
+        if let filterViewport, !filterViewport.contains(point) { return nil }
         let localPoint = CGPoint(x: point.x - cloudFrame.minX, y: point.y - cloudFrame.minY)
         return groups.lazy.compactMap { group -> WorkoutGroupDragTarget? in
             let id = group.stableID
@@ -292,7 +291,43 @@ private struct WorkoutGroupCloud<PillContent: View>: View {
     private func updatePulls(_ samples: [WorkoutGroupCloudPull]) {
         if pulls != samples { pulls = samples }
         let dragging = !samples.isEmpty
-        if isDragging != dragging { isDragging = dragging }
+        if let isDragging, isDragging.wrappedValue != dragging { isDragging.wrappedValue = dragging }
+    }
+}
+
+private struct WorkoutGroupEntrance: ViewModifier {
+    let index: Int
+    let revealed: Bool
+    let origin: CGPoint?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if let origin {
+            let delay = Double(min(index, 10)) * 0.013
+            let atRest = revealed || reduceMotion
+            content
+                .visualEffect { content, geometry in
+                    guard !atRest else { return content.scaleEffect(1).offset(.zero) }
+                    let frame = geometry.frame(in: .global)
+                    return content
+                        .scaleEffect(0.56)
+                        .offset(CGSize(width: origin.x - frame.midX, height: origin.y - frame.midY))
+                }
+                .animation(reduceMotion ? nil : flight.delay(delay), value: revealed)
+                .opacity(revealed ? 1 : 0)
+                .animation(.easeOut(duration: reduceMotion ? 0.16 : 0.11)
+                    .delay(reduceMotion ? 0 : delay + (revealed ? 0.01 : 0.09)), value: revealed)
+        } else {
+            content
+                .opacity(revealed || reduceMotion ? 1 : 0)
+                .offset(y: revealed || reduceMotion ? 0 : 8)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.28).delay(Double(min(index, 12)) * 0.035),
+                           value: revealed)
+        }
+    }
+
+    private var flight: Animation {
+        revealed ? .spring(duration: 0.29, bounce: 0.16) : .easeIn(duration: 0.22)
     }
 }
 
@@ -522,7 +557,44 @@ private struct WorkoutGroupDrift: ViewModifier {
     }
 }
 
-private struct WorkoutGroupCloudTexture: View {
+struct WorkoutGroupCapsule<Label: View>: View {
+    let glow: Color?
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .font(.subheadline.weight(.medium))
+                .lineLimit(2)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(minHeight: 52)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular, in: .capsule)
+        .background {
+            if let glow {
+                let intensity = colorScheme == .dark ? 0.48 : 0.36
+                EllipticalGradient(stops: [
+                    .init(color: glow.opacity(intensity), location: 0),
+                    .init(color: glow.opacity(intensity * 0.5), location: 0.42),
+                    .init(color: glow.opacity(intensity * 0.1), location: 0.76),
+                    .init(color: glow.opacity(0), location: 1)
+                ])
+                .frame(maxWidth: 180)
+                .padding(.horizontal, -12)
+                .padding(.vertical, -16)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+struct WorkoutGroupCloudTexture: View {
     let theme: ThemeColor
     @Environment(\.colorScheme) private var colorScheme
 
@@ -556,7 +628,7 @@ private struct WorkoutGroupCloudTexture: View {
     }
 }
 
-private struct WorkoutGroupCloudLayout: Layout {
+struct WorkoutGroupCloudLayout: Layout {
     private let spacing: CGFloat = 10
     private let anchors: [CGFloat] = [0.63, 0.17, 0.85, 0.40, 0.13, 0.74, 0.30, 0.81]
 

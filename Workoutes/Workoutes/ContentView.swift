@@ -43,6 +43,26 @@ struct ContentView: View {
         .overlay {
             MotivationalPullOverlay(pull: motivationalPull)
         }
+        .overlay {
+            if navigation.selectedTab == .exercises, navigation.isGroupFilterExpanded,
+               let frame = navigation.groupFilterFrame {
+                GeometryReader { geometry in
+                    let window = geometry.frame(in: .global)
+                    let content = frame.offsetBy(dx: -window.minX, dy: -window.minY)
+                    let bounds = CGRect(origin: .zero, size: geometry.size)
+                    // Leave the cloud interactive inside the exercise screen and catch taps over the bars.
+                    let outside = Path { path in
+                        path.addRect(bounds)
+                        path.addRect(content.intersection(bounds))
+                    }
+                    Color.clear
+                        .contentShape(.interaction, outside, eoFill: true)
+                        .onTapGesture { navigation.isGroupFilterExpanded = false }
+                        .accessibilityHidden(true)
+                }
+                .ignoresSafeArea(.container)
+            }
+        }
         .onChange(of: tags.map { TagPaletteSnapshot(id: $0.persistentModelID, paletteID: $0.paletteColorID, hex: $0.colorHex) }, initial: true) {
             TagColorSynchronization.apply(ThemeColor.resolve(accentColorRawValue), to: tags)
         }
