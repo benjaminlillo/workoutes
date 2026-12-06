@@ -19,6 +19,8 @@ struct ExerciseListView: View {
     @State private var viewportSize: CGSize = .zero
     @State private var displayedFilterChange: FilterChange?
     @State private var filterTransition = ExerciseFilterTransition()
+    // The list scrolls behind the mini bar, so its floating filter needs separate clearance.
+    @State private var trainingMiniBarHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var filterChange: FilterChange {
         FilterChange(tags: navigation.selectedGroupTagIDs, reveal: navigation.revealRequest)
@@ -163,6 +165,7 @@ struct ExerciseListView: View {
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                                 navigation.groupFilterFrame = $0
                             }
+                            .padding(.bottom, trainingMiniBarHeight)
                     }
                 }
                 .background { DefaultScreenBackground().ignoresSafeArea() }
@@ -207,6 +210,7 @@ struct ExerciseListView: View {
                 }
             }
         }
+        .modifier(TrainingMiniBarInset(reportHeight: { trainingMiniBarHeight = $0 }))
     }
 
     private func exerciseRow(_ exercise: WorkoutExercise) -> some View {

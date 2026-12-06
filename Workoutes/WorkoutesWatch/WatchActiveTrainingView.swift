@@ -35,19 +35,17 @@ struct WatchActiveTrainingView: View {
             VStack(spacing: 8) {
                 Text(String(localized: "Controls")).font(.headline).foregroundStyle(.secondary)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
-                    control(run.pausedAt == nil ? String(localized: "Pause") : String(localized: "Resume"),
-                            symbol: run.pausedAt == nil ? "pause.fill" : "play.fill", color: .yellow) {
+                    TrainingControlButton(kind: .pause, run: run) {
                         onAction(.pause)
                         showProgress()
                     }
-                    control(String(localized: "Finish"), symbol: "xmark", color: .red, action: onFinish)
-                    control(String(localized: "Previous Block"), symbol: "backward.end.fill", enabled: run.canReturnToPreviousBlock) {
+                    TrainingControlButton(kind: .finish, run: run, action: onFinish)
+                    TrainingControlButton(kind: .previousBlock, run: run) {
                         onAction(.previousBlock)
                         showProgress()
                     }
                     .accessibilityIdentifier("watchPreviousBlock")
-                    control(run.progress.stage == .series ? String(localized: "Finish Series") : String(localized: "Skip Rest"),
-                            symbol: "forward.end.fill", enabled: run.canAdvance) {
+                    TrainingControlButton(kind: .advance, run: run) {
                         advance()
                         showProgress()
                     }
@@ -65,27 +63,6 @@ struct WatchActiveTrainingView: View {
             .padding(.horizontal, 4)
         }
         .accessibilityIdentifier("watchTrainingControls")
-    }
-
-    private func control(_ title: String, symbol: String, color: Color = .white,
-                         enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .font(.system(size: 25, weight: .semibold))
-                    .foregroundStyle(color)
-                    .frame(width: 54, height: 54)
-                    .background(color.opacity(0.18), in: Circle())
-                Text(title).font(.system(size: 13, weight: .medium))
-                    .multilineTextAlignment(.center).lineLimit(2)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
-        .accessibilityLabel(title)
     }
 
     private func showProgress() {

@@ -17,6 +17,7 @@ struct TodayWorkoutPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 44
+    @ScaledMetric(relativeTo: .headline) private var startTrainingHeight: CGFloat = 72
     @State private var revealed = false
     @State private var showsGroups = false
 
@@ -68,44 +69,48 @@ struct TodayWorkoutPage: View {
 
     @ViewBuilder
     private func trainingCard(_ controller: PhoneTrainingController) -> some View {
-        if let run = controller.run, run.isActive, run.isPhoneOwned == true {
-            let state = TrainingActivityState(run: run, weightUnit: weightUnit, accentColorHex: theme.hex(for: .dark))
-            TrainingSessionCard(state: state) { pill in
-                if let action = state.action {
-                    if action == .openTraining {
-                        NavigationLink {
-                            TrainingView(controller: controller)
-                        } label: {
-                            pill
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Button {
-                            if action == .chooseExercise { navigation?.showExerciseCatalog() }
-                            else { controller.performCardAction(action, sessionID: state.sessionID, revision: state.revision) }
-                        } label: {
-                            pill
-                        }
-                        .buttonStyle(.plain)
-                    }
+        let run = controller.run.flatMap { $0.isActive ? $0 : nil }
+        let shape = RoundedRectangle(cornerRadius: run == nil ? startTrainingHeight / 2 : TrainingSessionCardLayout.cornerRadius)
+        // Keep the glass surface mounted while its contents and bounds animate.
+        ZStack(alignment: .bottom) {
+            if let run {
+                activeTrainingCard(run)
+                    .transition(reduceMotion ? .identity : .opacity.animation(.easeInOut(duration: 0.28).delay(0.05)))
+            } else {
+                Button {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.46)) { controller.start() }
+                } label: {
+                    Label("Start Training", systemImage: "play.fill")
+                        .font(.headline)
+                        .foregroundStyle(.tint)
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, minHeight: startTrainingHeight)
+                        .contentShape(.capsule)
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("startTraining")
+                .transition(reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.12)))
             }
-            .accessibilityIdentifier("homeTrainingSession")
-        } else if controller.hasActiveSession {
-            TrainingEntryView(controller: controller)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 52)
-                .statisticCardBackground(cornerRadius: 20)
-        } else {
-            Button(action: controller.start) {
-                Label("Start Training", systemImage: "play.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .accessibilityIdentifier("startTraining")
         }
+        .frame(height: run == nil ? startTrainingHeight : TrainingSessionCardLayout.height, alignment: .bottom)
+        .clipShape(shape)
+        .background {
+            Color.clear
+                .glassEffect(.regular.interactive(run == nil), in: shape)
+                .opacity(run == nil ? 1 : 0)
+        }
+    }
+
+    private func activeTrainingCard(_ run: TrainingRun) -> some View {
+        let state = TrainingActivityState(run: run, weightUnit: weightUnit, accentColorHex: theme.hex(for: .dark))
+        return Button {
+            navigation?.showsTraining = true
+        } label: {
+            TrainingSessionCard(state: state, clockPresentation: .details) { $0 }
+                .contentShape(.rect(cornerRadius: TrainingSessionCardLayout.cornerRadius))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("homeTrainingSession")
     }
 
     static func trainedGroupIDs(_ groups: [TagGroup], completions: [ExerciseCompletion], week: DateInterval) -> Set<String> {

@@ -29,6 +29,7 @@ final class ExerciseNavigation {
     var selectedTab: AppTab = .summary
     var selectedGroup: TagGroup?
     var isManagingTags = false
+    var showsTraining = false
     var isGroupFilterExpanded = false
     var groupFilterFrame: CGRect?
 

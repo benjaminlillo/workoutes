@@ -1,11 +1,17 @@
 import Foundation
 import SwiftUI
 
+enum TrainingSessionCardLayout {
+    static let height: CGFloat = 168
+    static let cornerRadius: CGFloat = 20
+}
+
 struct TrainingSessionCard<Control: View>: View {
     var state: TrainingActivityState? = nil
     var planName = ""
     var restHasEnded = false
     var idleAccentColorHex = "B8A9FF"
+    var clockPresentation: TrainingStagePill.Presentation = .action
     @ViewBuilder var control: (TrainingStagePill) -> Control
 
     private var accent: Color { Color(hex: state?.accentColorHex ?? idleAccentColorHex) }
@@ -69,11 +75,11 @@ struct TrainingSessionCard<Control: View>: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity)
-        .frame(height: 168)
+        .frame(height: TrainingSessionCardLayout.height)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        .background(cardBackground, in: .rect(cornerRadius: 20))
+        .background(cardBackground, in: .rect(cornerRadius: TrainingSessionCardLayout.cornerRadius))
         .accessibilityElement(children: .contain)
     }
 
@@ -126,7 +132,7 @@ struct TrainingSessionCard<Control: View>: View {
     }
 
     private var clock: TrainingStagePill {
-        TrainingStagePill(state: state, accent: accent, restHasEnded: restHasEnded)
+        TrainingStagePill(state: state, accent: accent, restHasEnded: restHasEnded, presentation: clockPresentation)
     }
 
     @ViewBuilder
@@ -162,9 +168,12 @@ struct TrainingSessionCard<Control: View>: View {
 }
 
 struct TrainingStagePill: View {
+    enum Presentation { case action, details, clock }
+
     let state: TrainingActivityState?
     let accent: Color
     var restHasEnded = false
+    var presentation: Presentation = .action
 
     var color: Color {
         if state?.pausedAt != nil || state?.phase == .finished { return Color(hex: "C8C6D1") }
@@ -179,10 +188,12 @@ struct TrainingStagePill: View {
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
 
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 14)
-                .accessibilityLabel(actionLabel)
+            if presentation != .clock {
+                Image(systemName: presentation == .details ? "chevron.up" : symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 14)
+                    .accessibilityLabel(presentation == .details ? Text("Review Training") : actionLabel)
+            }
         }
         .padding(.horizontal, 9)
         .frame(width: 82, height: 36)

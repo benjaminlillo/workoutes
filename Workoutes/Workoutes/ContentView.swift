@@ -12,10 +12,10 @@ struct ContentView: View {
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .metric
     @State private var motivationalPull = MotivationalPullState()
     @State var navigation = ExerciseNavigation()
-    @State private var showsTraining = false
     
     var body: some View {
         @Bindable var exerciseActivity = exerciseActivity
+        @Bindable var navigation = navigation
         TabView(selection: $navigation.selectedTab) {
             Tab(value: AppTab.summary) {
                 SummaryView(pull: $motivationalPull, isTabSelected: navigation.selectedTab == .summary)
@@ -24,6 +24,7 @@ struct ContentView: View {
             }
             Tab(value: AppTab.workouts) {
                 WorkoutListView()
+                    .modifier(TrainingMiniBarInset())
             } label: {
                 Image(systemName: "list.bullet.clipboard").accessibilityLabel("Workouts")
             }
@@ -34,6 +35,7 @@ struct ContentView: View {
             }
             Tab(value: AppTab.settings) {
                 SettingsView(exerciseActivity: exerciseActivity)
+                    .modifier(TrainingMiniBarInset())
             } label: {
                 Image(systemName: "gearshape").accessibilityLabel("Settings")
             }
@@ -91,23 +93,34 @@ struct ContentView: View {
             switch route {
             case .training:
                 navigation.selectedTab = .summary
-                showsTraining = true
+                navigation.showsTraining = true
             case .exercises:
-                showsTraining = false
+                navigation.showsTraining = false
                 navigation.showExerciseCatalog()
             }
         }
-        .sheet(isPresented: $showsTraining) {
+        .sheet(isPresented: $navigation.showsTraining) {
             if let training {
                 NavigationStack {
-                    TrainingView(controller: training)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Close") { showsTraining = false }
-                            }
+                    Group {
+                        if let run = training.run, run.isActive {
+                            CurrentTrainingView(controller: training, run: run)
+                        } else {
+                            TrainingView(controller: training)
                         }
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close", systemImage: "xmark") { navigation.showsTraining = false }
+                                .labelStyle(.iconOnly)
+                        }
+                    }
                 }
                 .environment(navigation)
+                .presentationDragIndicator(.visible)
+                .onChange(of: training.hasActiveSession) { _, isActive in
+                    if !isActive, training.run?.healthSaveError == nil { navigation.showsTraining = false }
+                }
             }
         }
         .alert("Live Activity", isPresented: $exerciseActivity.showingLiveActivityPermissionAlert) {

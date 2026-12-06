@@ -14,7 +14,7 @@ struct ExerciseLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ExerciseActivityAttributes.self) { context in
             summary(context.state, isStale: context.isStale)
-                .widgetURL(context.state.training.map { route(for: $0, isStale: context.isStale).url })
+                .widgetURL(context.state.training.map { _ in TrainingActivityRoute.training.url })
                 .activityBackgroundTint(context.state.training == nil
                     ? Color(uiColor: UIColor.secondarySystemGroupedBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)))
                     : Color(hex: "202126"))
@@ -47,7 +47,7 @@ struct ExerciseLiveActivity: Widget {
             } minimal: {
                 icon(context.state, isStale: context.isStale)
             }
-            .widgetURL(context.state.training.map { route(for: $0, isStale: context.isStale).url })
+            .widgetURL(context.state.training.map { _ in TrainingActivityRoute.training.url })
         }
     }
 
