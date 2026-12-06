@@ -5,6 +5,7 @@ struct ExerciseGroupFilter: View {
     let groups: [TagGroup]
     @Binding var selection: PersistentIdentifier?
     @Binding var isExpanded: Bool
+    var bottomClearance: CGFloat = 0
 
     @AppStorage("appAccentColor") private var accentColorRawValue = ThemeColor.indigo.rawValue
     @Environment(\.colorScheme) private var colorScheme
@@ -36,21 +37,24 @@ struct ExerciseGroupFilter: View {
     private var glassMotion: Animation? { reduceMotion ? nil : .smooth(duration: 0.42) }
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .bottomTrailing) {
-                backdrop
-                if isExpanded || cloudPhase != .hidden {
-                    cloud(in: geometry)
-                        .allowsHitTesting(isExpanded && cloudPhase == .open)
-                        .accessibilityHidden(!isExpanded || cloudPhase != .open)
-                }
+        ZStack {
+            backdrop
+            GeometryReader { geometry in
+                ZStack(alignment: .bottomTrailing) {
+                    if isExpanded || cloudPhase != .hidden {
+                        cloud(in: geometry)
+                            .allowsHitTesting(isExpanded && cloudPhase == .open)
+                            .accessibilityHidden(!isExpanded || cloudPhase != .open)
+                    }
 
-                trigger(availableWidth: geometry.size.width - sidePadding * 2)
-                    .padding(.trailing, sidePadding)
-                    .padding(.bottom, Self.bottomPadding)
-                    .animation(glassMotion, value: isExpanded)
+                    trigger(availableWidth: geometry.size.width - sidePadding * 2)
+                        .padding(.trailing, sidePadding)
+                        .padding(.bottom, Self.bottomPadding)
+                        .animation(glassMotion, value: isExpanded)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(.bottom, bottomClearance)
         }
         .sensoryFeedback(.selection, trigger: selection)
         .task(id: isExpanded) { await updateCloudPresentation() }

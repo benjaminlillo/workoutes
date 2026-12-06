@@ -12,7 +12,8 @@ struct TrainingMiniBarInset: ViewModifier {
                 if let training, let run = training.run, run.isActive, let navigation {
                     TrainingMiniBar(controller: training, run: run, navigation: navigation)
                         .padding(.horizontal, 20)
-                        .padding(.vertical, 6)
+                        .padding(.top, 6)
+                        .padding(.bottom, 8)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { reportHeight?($0) }
                         .allowsHitTesting(!navigation.isGroupFilterExpanded)
                         .accessibilityHidden(navigation.isGroupFilterExpanded)

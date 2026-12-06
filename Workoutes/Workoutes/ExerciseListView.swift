@@ -161,11 +161,11 @@ struct ExerciseListView: View {
                 .overlay {
                     if !groups.isEmpty {
                         ExerciseGroupFilter(groups: groups, selection: groupSelection,
-                                            isExpanded: $navigation.isGroupFilterExpanded)
+                                            isExpanded: $navigation.isGroupFilterExpanded,
+                                            bottomClearance: trainingMiniBarHeight)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                                 navigation.groupFilterFrame = $0
                             }
-                            .padding(.bottom, trainingMiniBarHeight)
                     }
                 }
                 .background { DefaultScreenBackground().ignoresSafeArea() }
