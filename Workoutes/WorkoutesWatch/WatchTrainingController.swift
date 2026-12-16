@@ -30,7 +30,9 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
     @ObservationIgnored private var isSavingHealth = false
     @ObservationIgnored private var finishedWorkout: HKWorkout?
     @ObservationIgnored private var phoneStartTimeout: Task<Void, Never>?
-    @ObservationIgnored private var phoneRestRefresh: Task<Void, Never>?
+    private var phoneMirror = WatchTrainingMirror()
+    @ObservationIgnored private var restTimer: Task<Void, Never>?
+    @ObservationIgnored private let restAlert = WatchRestAlert()
     @ObservationIgnored private var mirroredWorkout: HKWorkoutSession?
     @ObservationIgnored private var mirroredBuilder: HKLiveWorkoutBuilder?
     @ObservationIgnored private var mirroredCollection: Task<Void, Error>?
@@ -43,7 +45,7 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
 
     var run: TrainingRun? { archive.current }
     var displayedRun: TrainingRun? {
-        guard run?.isActive != true, var mirrored = archive.mirroredPhoneRun else { return run }
+        guard run?.isActive != true, var mirrored = phoneMirror.run ?? archive.mirroredPhoneRun else { return run }
         if archive.watchWorkoutRunID == mirrored.id { mirrored.metrics = mirroredMetrics }
         return mirrored
     }
@@ -84,7 +86,7 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
             isBusy = false
             restored = true
             syncMirroredWorkout()
-            schedulePhoneRestRefresh()
+            refreshPhoneMirror()
         }
         #if targetEnvironment(simulator)
         if archive.current == nil || archive.current?.isSimulatorPreview == true {
@@ -226,6 +228,7 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
         Task {
             await restore()
             syncMirroredWorkout()
+            refreshPhoneMirror()
             await connection.workoutChannel.reconnect()
             publish()
         }
@@ -246,7 +249,6 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
     }
 
     private func receivePhoneState(_ envelope: TrainingEnvelope) {
-        let previous = archive.mirroredPhoneRun
         var next = archive
         guard next.receivePhoneState(envelope) else { return }
         do {
@@ -258,26 +260,44 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
         }
         if next.mirroredPhoneRun != nil { resolvePhoneStart() }
         syncMirroredWorkout()
-        if run?.isActive != true, let previous, let current = next.mirroredPhoneRun,
-           current.enteredNewStage(since: previous) {
-            let restExpired = if let deadline = previous.restDeadline, let phaseStart = current.progress.phaseActualStartedAt {
-                phaseStart >= deadline
-            } else { false }
-            playFeedback(restExpired ? .notification : .click)
-        }
-        schedulePhoneRestRefresh()
+        refreshPhoneMirror()
     }
 
-    private func schedulePhoneRestRefresh() {
-        phoneRestRefresh?.cancel()
-        phoneRestRefresh = nil
-        guard let run = archive.mirroredPhoneRun, run.pausedAt == nil,
-              let remaining = run.remaining(at: .now), remaining > 0 else { return }
-        phoneRestRefresh = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
-            // Refresh the authority when the deadline passes, even if iOS was suspended.
-            self?.requestPhoneState()
+    private func refreshPhoneMirror() {
+        let confirmed = run?.isActive == true ? nil : archive.mirroredPhoneRun
+        let previousDeadline = phoneMirror.deadline
+        let previousID = phoneMirror.run?.id
+        let feedback = phoneMirror.update(from: confirmed, at: .now)
+        let useBackup = feedback == .restEnded && restAlert.needsBackup(workoutRunning: mirroredWorkout?.state == .running)
+        if feedback == .restEnded && !useBackup {
+            playFeedback(.notification)
+        } else if feedback == .stageChanged {
+            playFeedback(.click)
         }
+
+        if confirmed != nil, workoutAuthorization == nil { restAlert.requestPermissionIfActive() }
+        let deadline = phoneMirror.deadline
+        guard previousID != confirmed?.id || previousDeadline != deadline else { return }
+        restTimer?.cancel()
+        restTimer = nil
+        restAlert.schedule(deadline, keepDueAlert: useBackup)
+        guard let deadline else { return }
+        restTimer = Task { [weak self] in
+            while deadline > .now {
+                do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)), tolerance: .zero) }
+                catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            self?.checkRestDeadline()
+        }
+    }
+
+    private func checkRestDeadline() {
+        guard let deadline = phoneMirror.deadline, deadline <= .now else { return }
+        // An active workout can receive sensor updates with the wrist down even
+        // if the timer is delayed. Always alert before contacting the phone.
+        refreshPhoneMirror()
+        requestPhoneState()
     }
 
     private func syncMirroredWorkout() {
@@ -305,7 +325,11 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
            receivedHealthKitLaunch || WKApplication.shared().applicationState == .active {
             requestedWorkoutAuthorization = true
             workoutAuthorization = Task {
-                defer { workoutAuthorization = nil; syncMirroredWorkout() }
+                defer {
+                    workoutAuthorization = nil
+                    syncMirroredWorkout()
+                    refreshPhoneMirror()
+                }
                 do { try await TrainingHealthAuthorization.request(using: healthStore) }
                 catch { workoutLog.error("Couldn't request workout authorization: \(error.localizedDescription, privacy: .public)") }
             }
@@ -785,6 +809,7 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
         Task { @MainActor [weak self] in
             guard let self else { return }
             if self.mirroredBuilder === workoutBuilder {
+                self.checkRestDeadline()
                 var sampled = self.metrics(from: workoutBuilder.statistics(for:))
                 sampled.currentZone = self.mirroredMetrics.currentZone
                 sampled.zones = self.mirroredMetrics.zones

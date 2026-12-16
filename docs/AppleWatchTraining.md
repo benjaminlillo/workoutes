@@ -23,7 +23,9 @@ Los entrenamientos nuevos se ejecutan y se guardan en el iPhone. El Apple Watch 
 6. La última serie marca el ejercicio como hecho y crea una entrada en su historial. Luego comienza el siguiente bloque de la estructura; no se añade otro descanso entre series después de la última. Cada nuevo bloque de ejercicio espera una selección.
 7. Al terminar los bloques, la sesión sigue registrando hasta pulsar Finish Training. Se puede indicar esfuerzo de 1 a 10 o terminar sin calificarlo. Terminar antes conserva las series completadas; un ejercicio incompleto no se marca como hecho.
 
-Los cronómetros usan las fechas de la sesión del iPhone para mostrar el tiempo. Al reconectar, el reloj recupera la etapa vigente.
+El Watch usa la hora de fin del descanso que recibió del iPhone para vibrar y mostrar la siguiente serie o bloque, incluso si pierde la conexión durante el descanso. El cronómetro cuenta desde esa hora. Al reconectar, el reloj recupera la etapa confirmada por el iPhone.
+
+Permite las notificaciones de Workoutes en el Watch para activar el aviso de respaldo «Descanso terminado». Si watchOS suspende la app, este aviso está programado para dos segundos después del fin del descanso. La vibración normal del entrenamiento cancela el aviso de respaldo.
 
 ## Live Activity de ejercicios individuales y del Apple Watch
 

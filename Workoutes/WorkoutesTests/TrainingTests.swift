@@ -751,6 +751,84 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(stored.revision, finished.revision)
     }
 
+    func testWatchAlertsAtSeriesDeadlineBeforePhoneConfirmation() throws {
+        var phone = try makeRun()
+        phone.isPhoneOwned = true
+        try phone.advance(at: date(40))
+        let rest = phone.watchSnapshot(usesPounds: false)
+        var mirror = WatchTrainingMirror()
+        XCTAssertNil(mirror.update(from: rest, at: date(159)))
+        XCTAssertEqual(mirror.deadline, date(160))
+        XCTAssertEqual(mirror.update(from: rest, at: date(160)), .restEnded)
+        XCTAssertEqual(mirror.run?.progress.stage, .series)
+        XCTAssertEqual(mirror.run?.seriesNumber, 2)
+        XCTAssertNil(mirror.deadline)
+        XCTAssertEqual(rest.progress.stage, .seriesRest)
+        XCTAssertNil(mirror.update(from: rest, at: date(165)))
+        XCTAssertEqual(mirror.run?.phaseElapsed(at: date(165)), 5)
+        XCTAssertTrue(phone.tick(at: date(180)))
+        XCTAssertNil(mirror.update(from: phone.watchSnapshot(usesPounds: false), at: date(180)))
+        XCTAssertEqual(mirror.run?.revision, phone.revision)
+    }
+
+    func testWatchAlertsOnceWhenPhoneConfirmsBlockBeforeLocalTimerFires() throws {
+        var phone = try makeRun(sets: 1)
+        try phone.advance(at: date(40))
+        var mirror = WatchTrainingMirror()
+        mirror.update(from: phone.watchSnapshot(usesPounds: false), at: date(40))
+        try phone.select(exercise(id: "squat"), at: date(100))
+        XCTAssertNil(mirror.update(from: phone.watchSnapshot(usesPounds: false), at: date(100)))
+        XCTAssertEqual(mirror.deadline, date(340))
+        XCTAssertTrue(phone.tick(at: date(340)))
+        let next = phone.watchSnapshot(usesPounds: false)
+        XCTAssertEqual(mirror.update(from: next, at: date(340)), .restEnded)
+        XCTAssertNil(mirror.update(from: next, at: date(341)))
+        XCTAssertEqual(mirror.run?.currentResult?.exercise.id, "squat")
+    }
+
+    func testWatchProjectsQueuedAndPreviouslyAssignedExercisesAfterBlockRest() throws {
+        var phone = try makeRun(sets: 1)
+        try phone.advance(at: date(40))
+        try phone.select(exercise(id: "squat"), at: date(70))
+        var mirror = WatchTrainingMirror()
+        let rest = phone.watchSnapshot(usesPounds: true)
+        mirror.update(from: rest, at: date(100))
+        XCTAssertEqual(mirror.update(from: rest, at: date(345)), .restEnded)
+        XCTAssertEqual(mirror.run?.currentResult?.exercise.id, "squat")
+        XCTAssertEqual(mirror.run?.phaseElapsed(at: date(345)), 5)
+        XCTAssertTrue(phone.tick(at: date(350)))
+        try phone.advance(at: date(370))
+        try phone.returnToPreviousBlock(at: date(400))
+        let reopened = phone.watchSnapshot(usesPounds: true)
+        mirror.update(from: reopened, at: date(400))
+        XCTAssertEqual(mirror.update(from: reopened, at: date(700)), .restEnded)
+        XCTAssertEqual(mirror.run?.currentResult?.exercise.id, "squat")
+        XCTAssertEqual(mirror.run?.seriesNumber, 2)
+        XCTAssertEqual(mirror.run?.currentResult?.exercise.usesPounds, true)
+    }
+
+    func testWatchReschedulesPausedRestAndCancelsSkippedOrFinishedRest() throws {
+        var phone = try makeRun()
+        try phone.advance(at: date(40))
+        var mirror = WatchTrainingMirror()
+        mirror.update(from: phone, at: date(40))
+        phone.togglePause(at: date(50))
+        XCTAssertNil(mirror.update(from: phone, at: date(160)))
+        XCTAssertNil(mirror.deadline)
+        phone.togglePause(at: date(200))
+        XCTAssertNil(mirror.update(from: phone, at: date(200)))
+        XCTAssertEqual(mirror.deadline, date(310))
+        try phone.advance(at: date(210))
+        XCTAssertEqual(mirror.update(from: phone, at: date(210)), .stageChanged)
+        XCTAssertNil(mirror.deadline)
+        try phone.advance(at: date(250))
+        mirror.update(from: phone, at: date(250))
+        XCTAssertEqual(mirror.deadline, date(370))
+        XCTAssertNil(mirror.update(from: nil, at: date(260)))
+        XCTAssertNil(mirror.deadline)
+        XCTAssertNil(mirror.run)
+    }
+
     func testWatchDetectsManualAndAutomaticStageChanges() throws {
         var run = try makeRun()
         let firstSeries = run.watchSnapshot(usesPounds: false)

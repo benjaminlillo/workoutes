@@ -189,12 +189,17 @@ struct TrainingRun: Codable, Equatable, Identifiable, Sendable {
 
     func watchSnapshot(usesPounds: Bool) -> Self {
         var snapshot = self
-        // The Watch displays the current and queued exercises. Completion data and
-        // the full undo checkpoint stay on the iPhone.
+        // After Previous Block the next exercise may already have recorded sets.
+        // Keep it so the Watch can resume it at the deadline without a round trip.
         snapshot.progress.results = currentResult.map { [$0] } ?? []
-        if !snapshot.progress.results.isEmpty {
-            snapshot.progress.results[0].exercise.historySnapshot = nil
-            snapshot.progress.results[0].exercise.usesPounds = usesPounds
+        if progress.stage == .blockRest,
+           let next = plan.blocks.dropFirst(progress.blockIndex + 1).first(where: { $0.kind == .exercise }),
+           let assigned = progress.results.first(where: { $0.blockID == next.id }) {
+            snapshot.progress.results.append(assigned)
+        }
+        for index in snapshot.progress.results.indices {
+            snapshot.progress.results[index].exercise.historySnapshot = nil
+            snapshot.progress.results[index].exercise.usesPounds = usesPounds
         }
         snapshot.progress.queuedExercise?.exercise.historySnapshot = nil
         snapshot.progress.queuedExercise?.exercise.usesPounds = usesPounds
