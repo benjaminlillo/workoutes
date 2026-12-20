@@ -1,8 +1,10 @@
 import SwiftUI
+import SwiftData
 
 struct CurrentTrainingView: View {
     let controller: PhoneTrainingController
     let run: TrainingRun
+    let exercises: [WorkoutExercise]
 
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .metric
     @AppStorage("appAccentColor") private var accentColorRawValue = ThemeColor.indigo.rawValue
@@ -17,6 +19,11 @@ struct CurrentTrainingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 TrainingSessionCard(state: state, clockPresentation: .clock) { $0 }
+                    .contentShape(.rect)
+                    .simultaneousGesture(
+                        LongPressGesture().onEnded { _ in controller.advanceAndBump() },
+                        isEnabled: run.canAdvanceAndBump && controller.canControl
+                    )
                     .accessibilityIdentifier("currentTrainingCard")
 
                 controls
@@ -41,6 +48,10 @@ struct CurrentTrainingView: View {
 
     private var controls: some View {
         VStack(spacing: 12) {
+            if let navigation {
+                exerciseLinks(navigation: navigation)
+            }
+
             if !controller.canControl {
                 HStack {
                     Label("Watch Controls Unavailable", systemImage: "applewatch")
@@ -68,6 +79,11 @@ struct CurrentTrainingView: View {
                         else { controller.finish(effort: nil) }
                     }
                     .accessibilityIdentifier("trainingFinish")
+                }
+
+                if run.canAdvanceAndBump {
+                    TrainingBumpButton(action: controller.advanceAndBump)
+                        .accessibilityIdentifier("trainingAdvanceAndBump")
                 }
 
                 if run.canSelectExercise, let navigation {
@@ -99,6 +115,50 @@ struct CurrentTrainingView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Controls")
+    }
+
+    @ViewBuilder
+    private func exerciseLinks(navigation: ExerciseNavigation) -> some View {
+        let current = run.currentResult
+        let active = catalogExercise(current?.isComplete == false ? current?.exercise : nil)
+        let queued = catalogExercise(run.queuedExercise)
+
+        if let active {
+            exerciseLink("Show Active Exercise", exercise: active, navigation: navigation)
+                .accessibilityIdentifier("trainingShowActiveExercise")
+        } else if let last = catalogExercise(lastCompletedExercise), last.persistentModelID != queued?.persistentModelID {
+            exerciseLink("Show Last Exercise", exercise: last, navigation: navigation)
+                .accessibilityIdentifier("trainingShowLastExercise")
+        }
+
+        if let queued, queued.persistentModelID != active?.persistentModelID {
+            exerciseLink("Show Queued Exercise", exercise: queued, navigation: navigation)
+                .accessibilityIdentifier("trainingShowQueuedExercise")
+        }
+    }
+
+    private var lastCompletedExercise: TrainingExercise? {
+        run.progress.results
+            .compactMap { result in result.completedAt.map { (date: $0, exercise: result.exercise) } }
+            .max { $0.date < $1.date }?.exercise
+    }
+
+    private func catalogExercise(_ exercise: TrainingExercise?) -> WorkoutExercise? {
+        guard let exercise else { return nil }
+        return exercises.first { !$0.isDeleted && $0.stableID == exercise.id }
+    }
+
+    private func exerciseLink(_ title: LocalizedStringKey, exercise: WorkoutExercise,
+                              navigation: ExerciseNavigation) -> some View {
+        Button {
+            navigation.reveal(exercise)
+        } label: {
+            Label(title, systemImage: "arrow.up.forward")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glass)
+        .controlSize(.regular)
+        .accessibilityValue(Text(verbatim: exercise.title))
     }
 
     @ViewBuilder

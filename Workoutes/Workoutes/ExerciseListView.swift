@@ -19,9 +19,16 @@ struct ExerciseListView: View {
     @State private var viewportSize: CGSize = .zero
     @State private var displayedFilterChange: FilterChange?
     @State private var filterTransition = ExerciseFilterTransition()
-    // The list scrolls behind the mini bar, so its floating filter needs separate clearance.
-    @State private var trainingMiniBarHeight: CGFloat = 0
+    @Environment(\.trainingController) private var training
+    @State private var measuredMiniBarHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var trainingMiniBarHeight: CGFloat {
+        guard training?.hasActiveSession == true else { return 0 }
+        // Reserve the bar immediately, even before SwiftUI reports its first layout.
+        return max(TrainingMiniBarInset.minimumHeight, measuredMiniBarHeight)
+    }
+
     private var filterChange: FilterChange {
         FilterChange(tags: navigation.selectedGroupTagIDs, reveal: navigation.revealRequest)
     }
@@ -155,7 +162,9 @@ struct ExerciseListView: View {
                 .accessibilityHidden(navigation.isGroupFilterExpanded)
                 .safeAreaInset(edge: .bottom, spacing: 6) {
                     if !groups.isEmpty {
-                        Color.clear.frame(height: ExerciseGroupFilter.buttonSize + ExerciseGroupFilter.bottomPadding)
+                        Color.clear.frame(
+                            height: ExerciseGroupFilter.buttonSize + ExerciseGroupFilter.bottomPadding + trainingMiniBarHeight
+                        )
                     }
                 }
                 .overlay {
@@ -210,7 +219,7 @@ struct ExerciseListView: View {
                 }
             }
         }
-        .modifier(TrainingMiniBarInset(reportHeight: { trainingMiniBarHeight = $0 }))
+        .modifier(TrainingMiniBarInset(reportHeight: { measuredMiniBarHeight = $0 }))
     }
 
     private func exerciseRow(_ exercise: WorkoutExercise) -> some View {

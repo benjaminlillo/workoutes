@@ -492,6 +492,7 @@ final class WatchTrainingController: NSObject, HKWorkoutSessionDelegate, HKLiveW
                 try run.select(exercise, at: date)
             case .clearQueuedExercise: try run.clearQueuedExercise(at: date)
             case .advance: try run.advance(at: date)
+            case .advanceAndBump: try run.advance(at: date, markForLoadIncrease: true)
             case .previousBlock: try run.returnToPreviousBlock(at: date)
             case .pause: run.togglePause(at: date)
             case .undo: try run.undoTransition(at: date)

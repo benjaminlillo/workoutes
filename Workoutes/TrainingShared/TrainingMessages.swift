@@ -1,7 +1,10 @@
 import Foundation
 
 struct TrainingCommand: Codable, Sendable {
-    enum Action: String, Codable, Sendable { case start, selectExercise, updateExercise, clearQueuedExercise, advance, previousBlock, pause, undo, finish, retrySave, keepLocalRecord }
+    enum Action: String, Codable, Sendable {
+        case start, selectExercise, updateExercise, clearQueuedExercise
+        case advance, advanceAndBump, previousBlock, pause, undo, finish, retrySave, keepLocalRecord
+    }
     static let phoneStartTimeout: TimeInterval = 15
     var id = UUID()
     var createdAt = Date()

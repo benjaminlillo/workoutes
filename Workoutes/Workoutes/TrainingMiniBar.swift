@@ -1,6 +1,14 @@
 import SwiftUI
 
 struct TrainingMiniBarInset: ViewModifier {
+    fileprivate static let minimumContentHeight: CGFloat = 54
+    fileprivate static let verticalPadding: CGFloat = 2
+    private static let topSpacing: CGFloat = 6
+    private static let bottomSpacing: CGFloat = 8
+    static var minimumHeight: CGFloat {
+        minimumContentHeight + 2 * verticalPadding + topSpacing + bottomSpacing
+    }
+
     var reportHeight: ((CGFloat) -> Void)? = nil
     @Environment(\.trainingController) private var training
     @Environment(ExerciseNavigation.self) private var navigation: ExerciseNavigation?
@@ -12,8 +20,8 @@ struct TrainingMiniBarInset: ViewModifier {
                 if let training, let run = training.run, run.isActive, let navigation {
                     TrainingMiniBar(controller: training, run: run, navigation: navigation)
                         .padding(.horizontal, 20)
-                        .padding(.top, 6)
-                        .padding(.bottom, 8)
+                        .padding(.top, Self.topSpacing)
+                        .padding(.bottom, Self.bottomSpacing)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { reportHeight?($0) }
                         .allowsHitTesting(!navigation.isGroupFilterExpanded)
                         .accessibilityHidden(navigation.isGroupFilterExpanded)
@@ -21,9 +29,6 @@ struct TrainingMiniBarInset: ViewModifier {
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: training?.hasActiveSession)
-        }
-        .onChange(of: training?.hasActiveSession, initial: true) { _, isActive in
-            if isActive != true { reportHeight?(0) }
         }
     }
 }
@@ -73,7 +78,7 @@ private struct TrainingMiniBar: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(minHeight: 54)
+                .frame(minHeight: TrainingMiniBarInset.minimumContentHeight)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -94,7 +99,7 @@ private struct TrainingMiniBar: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 5)
-        .padding(.vertical, 2)
+        .padding(.vertical, TrainingMiniBarInset.verticalPadding)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("trainingMiniBar")

@@ -62,6 +62,9 @@ final class ExerciseNavigation {
         }
         // A fresh token also handles repeated taps on the same active exercise.
         revealRequest = ExerciseRevealRequest(exerciseID: exercise.persistentModelID)
+        isManagingTags = false
+        isGroupFilterExpanded = false
         selectedTab = .exercises
+        showsTraining = false
     }
 }

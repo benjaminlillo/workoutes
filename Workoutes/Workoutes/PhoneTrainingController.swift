@@ -174,6 +174,10 @@ final class PhoneTrainingController {
     }
 
     func advance() { perform(.advance) }
+    func advanceAndBump() {
+        guard run?.canAdvanceAndBump == true, canControl else { return }
+        perform(.advanceAndBump)
+    }
     func clearQueuedExercise() { perform(.clearQueuedExercise) }
     func pause() { perform(.pause) }
     func previousBlock() { perform(.previousBlock) }
@@ -245,7 +249,7 @@ final class PhoneTrainingController {
         let date = now()
         try catchUpPhoneProgress(at: date)
         guard let previous = run, previous.isActive, previous.id == command.runID else { throw TrainingFailure.noSession }
-        if requiresCurrentRevision || [.advance, .previousBlock, .undo, .clearQueuedExercise].contains(command.action),
+        if requiresCurrentRevision || [.advance, .advanceAndBump, .previousBlock, .undo, .clearQueuedExercise].contains(command.action),
            command.revision != previous.revision {
             throw TrainingFailure.staleCommand
         }
@@ -259,6 +263,7 @@ final class PhoneTrainingController {
             guard try updated.updateExercise(exercise, blocks: blocks, editedAt: date) else { return }
         case .clearQueuedExercise: try updated.clearQueuedExercise(at: date)
         case .advance: try updated.advance(at: date)
+        case .advanceAndBump: try updated.advance(at: date, markForLoadIncrease: true)
         case .previousBlock: try updated.returnToPreviousBlock(at: date)
         case .pause: updated.togglePause(at: date)
         case .undo: try updated.undoTransition(at: date)
@@ -401,7 +406,7 @@ final class PhoneTrainingController {
             switch command.action {
             case .start where age < TrainingCommand.phoneStartTimeout:
                 try startPhoneRun(commandID: command.id)
-            case .advance, .pause, .previousBlock, .undo, .finish:
+            case .advance, .advanceAndBump, .pause, .previousBlock, .undo, .finish:
                 guard age < 30, ownsCurrentSession, hasActiveSession else {
                     publishPhoneState()
                     return
@@ -424,6 +429,11 @@ final class PhoneTrainingController {
         try context.save()
         let exercises = try context.fetch(FetchDescriptor<WorkoutExercise>())
         let localExerciseIDs = Set(try context.fetch(FetchDescriptor<ExerciseSession>()).compactMap { $0.exercise?.stableID })
+        let reconciledRevision = archive.reconciledRevisions?[incoming.id.uuidString] ?? -1
+        let loadIncreaseIDs = incoming.loadIncreaseExerciseIDs(since: reconciledRevision)
+        for exercise in exercises {
+            if let id = exercise.stableID, loadIncreaseIDs.contains(id) { exercise.increaseLoadNextTime = true }
+        }
         let completed = incoming.progress.results.filter(\.isComplete)
         for result in completed where previous?.progress.results.contains(where: { $0.id == result.id && $0.isComplete }) != true {
             let id = result.id

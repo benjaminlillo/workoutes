@@ -14,9 +14,18 @@ struct WatchActiveTrainingView: View {
             TabView(selection: $page) {
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
                     WatchTrainingProgressPage(run: run, date: timeline.date)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { advance() }
-                        .accessibilityAction(named: Text(String(localized: "Advance"))) { advance() }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { advance() }
+                .simultaneousGesture(
+                    LongPressGesture().onEnded { _ in advanceAndBump() },
+                    isEnabled: run.canAdvanceAndBump && !isBusy
+                )
+                .accessibilityAction(named: Text(String(localized: "Advance"))) { advance() }
+                .accessibilityActions {
+                    if run.canAdvanceAndBump && !isBusy {
+                        Button("Finish & Bump", action: advanceAndBump)
+                    }
                 }
                 .accessibilityIdentifier("watchTrainingProgress")
                 .tag(0)
@@ -50,6 +59,14 @@ struct WatchActiveTrainingView: View {
                         showProgress()
                     }
                 }
+                if run.canAdvanceAndBump {
+                    TrainingBumpButton {
+                        advanceAndBump()
+                        showProgress()
+                    }
+                    .font(.caption)
+                    .accessibilityIdentifier("watchAdvanceAndBump")
+                }
                 Button(String(localized: "Undo Last Transition"), systemImage: "arrow.uturn.backward") {
                     onAction(.undo)
                     showProgress()
@@ -72,6 +89,10 @@ struct WatchActiveTrainingView: View {
 
     private func advance() {
         if run.canAdvance && !isBusy { onAction(.advance) }
+    }
+
+    private func advanceAndBump() {
+        if run.canAdvanceAndBump && !isBusy { onAction(.advanceAndBump) }
     }
 }
 

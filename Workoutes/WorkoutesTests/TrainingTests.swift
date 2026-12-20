@@ -620,6 +620,95 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 1)
     }
 
+    func testAdvanceAndBumpRequiresTheLastSetBeforeRestOrTheEndOfThePlan() throws {
+        var run = try makeRun(rest: 20, sets: 2)
+        XCTAssertFalse(run.canAdvanceAndBump)
+        XCTAssertThrowsError(try run.advance(at: date(30), markForLoadIncrease: true))
+        XCTAssertEqual(run.currentResult?.sets.count, 0)
+        try run.advance(at: date(30))
+        XCTAssertFalse(run.canAdvanceAndBump)
+        try run.advance(at: date(40))
+        XCTAssertTrue(run.canAdvanceAndBump)
+        run.togglePause(at: date(45))
+        XCTAssertFalse(run.canAdvanceAndBump)
+        run.togglePause(at: date(50))
+        try run.advance(at: date(60), markForLoadIncrease: true)
+        XCTAssertEqual(run.progress.stage, .blockRest)
+        XCTAssertFalse(run.canAdvanceAndBump)
+        XCTAssertEqual(run.loadIncreaseExerciseIDs(since: -1), ["bench"])
+
+        var adjacent = try TrainingRun(plan: .init(blocks: [.init(kind: .exercise, seconds: 0),
+                                                           .init(kind: .exercise, seconds: 0)]), at: origin)
+        try adjacent.select(exercise(sets: 1), at: date(10))
+        XCTAssertFalse(adjacent.canAdvanceAndBump)
+        XCTAssertThrowsError(try adjacent.advance(at: date(20), markForLoadIncrease: true))
+        try adjacent.advance(at: date(20))
+        try adjacent.select(exercise(sets: 1), at: date(30))
+        XCTAssertTrue(adjacent.canAdvanceAndBump)
+        try adjacent.advance(at: date(40), markForLoadIncrease: true)
+        XCTAssertEqual(adjacent.progress.stage, .readyToFinish)
+    }
+
+    func testWatchCommandFinishesPhoneOwnedSeriesAndMarksOnlyTheCurrentExercise() throws {
+        let container = try container()
+        let context = container.mainContext
+        let first = WorkoutExercise(title: "Bench Press", subtitle: "", details: "", numberOfSets: 1,
+                                    reps: 8, increaseLoadNextTime: false, weight: 40)
+        let next = WorkoutExercise(title: "Row", subtitle: "", details: "", numberOfSets: 1,
+                                   reps: 8, increaseLoadNextTime: false, weight: 20)
+        context.insert(first)
+        context.insert(next)
+        try context.save()
+        let controller = PhoneTrainingController(store: store(), activate: false, now: { self.origin })
+        let activity = ExerciseActivityController(context: context, liveActivitiesEnabled: false)
+        controller.attach(context: context, exerciseActivity: activity)
+        controller.start()
+        controller.select(first)
+        controller.select(next)
+        let run = try XCTUnwrap(controller.run)
+        let command = TrainingCommand(createdAt: origin, action: .advanceAndBump,
+                                      runID: run.id, revision: run.revision)
+        controller.receive(.init(kind: .command, command: command))
+        controller.receive(.init(kind: .command, command: command))
+
+        XCTAssertEqual(controller.run?.progress.stage, .blockRest)
+        XCTAssertTrue(first.isDone)
+        XCTAssertTrue(first.increaseLoadNextTime)
+        XCTAssertEqual(first.weight, 40)
+        XCTAssertFalse(next.increaseLoadNextTime)
+        let completions = try context.fetch(FetchDescriptor<ExerciseCompletion>())
+        XCTAssertEqual(completions.count, 1)
+        XCTAssertEqual(completions.first?.snapshot?.increaseLoadNextTime, true)
+    }
+
+    func testDelayedWatchBumpSurvivesUndoAndIsAppliedOnlyOnce() throws {
+        let container = try container()
+        let context = container.mainContext
+        let item = WorkoutExercise(title: "Bench Press", subtitle: "", details: "", numberOfSets: 1,
+                                   reps: 8, increaseLoadNextTime: false, weight: 40)
+        context.insert(item)
+        try context.save()
+        var watchRun = try TrainingRun(plan: .daily, at: origin)
+        try watchRun.select(exercise(sets: 1, id: try XCTUnwrap(item.stableID)), at: date(10))
+        try watchRun.advance(at: date(40), markForLoadIncrease: true)
+        try watchRun.undoTransition(at: date(50))
+        let controller = PhoneTrainingController(store: store(), activate: false)
+        controller.receive(.init(kind: .snapshot, run: watchRun))
+        let activity = ExerciseActivityController(context: context, liveActivitiesEnabled: false)
+        controller.attach(context: context, exerciseActivity: activity)
+
+        XCTAssertTrue(item.increaseLoadNextTime)
+        XCTAssertFalse(item.isDone)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 0)
+        item.increaseLoadNextTime = false
+        try context.save()
+        try watchRun.advance(at: date(55))
+        controller.receive(.init(kind: .snapshot, run: watchRun))
+        XCTAssertFalse(item.increaseLoadNextTime)
+        XCTAssertTrue(item.isDone)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<ExerciseCompletion>()), 1)
+    }
+
     func testPhoneOwnedTrainingPersistsAndCatchesUpWithoutSendingWatchCommands() throws {
         let container = try container()
         let context = container.mainContext

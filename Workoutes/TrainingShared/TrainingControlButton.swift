@@ -53,3 +53,12 @@ struct TrainingControlButton: View {
         .accessibilityLabel(Text(style.title))
     }
 }
+
+struct TrainingBumpButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("Finish & Bump", systemImage: "arrow.up.right.circle", action: action)
+            .buttonStyle(.bordered)
+    }
+}

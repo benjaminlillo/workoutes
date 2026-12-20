@@ -104,7 +104,7 @@ struct ContentView: View {
                 NavigationStack {
                     Group {
                         if let run = training.run, run.isActive {
-                            CurrentTrainingView(controller: training, run: run)
+                            CurrentTrainingView(controller: training, run: run, exercises: exercises)
                         } else {
                             TrainingView(controller: training)
                         }

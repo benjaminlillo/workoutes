@@ -79,6 +79,8 @@ struct TrainingRun: Codable, Equatable, Identifiable, Sendable {
     var isPhoneOwned: Bool?
     var effortSaved = false
     private var exerciseEditDates: [UUID: Date]?
+    // Catalog changes survive undo and can reach the phone in a later snapshot.
+    private var loadIncreaseRevisions: [String: Int]?
 
     init(plan: TrainingPlan, at date: Date, id: UUID = UUID()) throws {
         guard plan.isValid else { throw TrainingFailure.invalidPlan }
@@ -144,6 +146,16 @@ struct TrainingRun: Codable, Equatable, Identifiable, Sendable {
     var canAdvance: Bool {
         isActive && pausedAt == nil && [.series, .seriesRest, .blockRest].contains(progress.stage)
     }
+    var canAdvanceAndBump: Bool {
+        guard canAdvance, progress.stage == .series, let currentResult,
+              currentResult.sets.count + 1 == currentResult.exercise.sets else { return false }
+        let next = progress.blockIndex + 1
+        return !plan.blocks.indices.contains(next) || plan.blocks[next].kind == .rest
+    }
+
+    func loadIncreaseExerciseIDs(since revision: Int) -> Set<String> {
+        Set((loadIncreaseRevisions ?? [:]).compactMap { $0.value > revision ? $0.key : nil })
+    }
     var canReturnToPreviousBlock: Bool { isActive && pausedAt == nil && progress.blockIndex > 0 }
     var exerciseNumber: Int {
         plan.blocks.prefix(progress.blockIndex + 1).filter { $0.kind == .exercise }.count
@@ -206,6 +218,7 @@ struct TrainingRun: Codable, Equatable, Identifiable, Sendable {
         snapshot.undo?.progress.results = []
         snapshot.undo?.progress.queuedExercise = nil
         snapshot.exerciseEditDates = nil
+        snapshot.loadIncreaseRevisions = nil
         return snapshot
     }
 
@@ -234,13 +247,19 @@ struct TrainingRun: Codable, Equatable, Identifiable, Sendable {
         revision += 1
     }
 
-    mutating func advance(at date: Date) throws {
-        guard canAdvance else { throw TrainingFailure.wrongPhase }
+    mutating func advance(at date: Date, markForLoadIncrease: Bool = false) throws {
+        guard canAdvance, !markForLoadIncrease || canAdvanceAndBump else { throw TrainingFailure.wrongPhase }
         checkpoint(at: date)
         switch progress.stage {
         case .series:
             guard let index = progress.results.firstIndex(where: { $0.blockID == currentBlock?.id }) else {
                 throw TrainingFailure.wrongPhase
+            }
+            if markForLoadIncrease {
+                let exerciseID = progress.results[index].exercise.id
+                if loadIncreaseRevisions == nil { loadIncreaseRevisions = [:] }
+                loadIncreaseRevisions?[exerciseID] = revision + 1
+                progress.results[index].exercise.historySnapshot?.increaseLoadNextTime = true
             }
             progress.results[index].sets.append(.init(startedAt: progress.phaseActualStartedAt ?? progress.phaseStartedAt, endedAt: date,
                                                      duration: phaseElapsed(at: date)))

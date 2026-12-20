@@ -75,11 +75,17 @@ final class ExerciseNavigationTests: XCTestCase {
         store.mainContext.insert(group)
         navigation.selectedGroup = group
         navigation.selectedTab = .settings
+        navigation.isManagingTags = true
+        navigation.isGroupFilterExpanded = true
+        navigation.showsTraining = true
 
         navigation.reveal(item)
         let firstRequest = try XCTUnwrap(navigation.revealRequest)
         XCTAssertNil(navigation.selectedGroup)
         XCTAssertEqual(navigation.selectedTab, .exercises)
+        XCTAssertFalse(navigation.isManagingTags)
+        XCTAssertFalse(navigation.isGroupFilterExpanded)
+        XCTAssertFalse(navigation.showsTraining)
 
         navigation.reveal(item)
         XCTAssertEqual(navigation.revealRequest?.exerciseID, firstRequest.exerciseID)

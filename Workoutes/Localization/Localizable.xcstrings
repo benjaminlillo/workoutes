@@ -3139,6 +3139,23 @@
         }
       }
     },
+    "Finish & Bump": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish & Bump"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminar y marcar carga"
+          }
+        }
+      }
+    },
     "Finish Preview": {
       "extractionState": "manual",
       "localizations": {
@@ -6318,6 +6335,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mostrar ejercicio activo"
+          }
+        }
+      }
+    },
+    "Show Last Exercise": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Last Exercise"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar último ejercicio"
+          }
+        }
+      }
+    },
+    "Show Queued Exercise": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Queued Exercise"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar ejercicio en cola"
           }
         }
       }
