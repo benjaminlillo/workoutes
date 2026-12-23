@@ -55,13 +55,18 @@ struct ExerciseLiveActivity: Widget {
         training.route(restHasEnded: isStale && training.restDeadline != nil && training.pausedAt == nil)
     }
 
+    @ViewBuilder
     private func icon(_ state: ExerciseActivityAttributes.ContentState, isStale: Bool) -> some View {
-        let symbol = state.training.map { training in
-            if training.pausedAt != nil { return "pause.fill" }
-            if isStale, training.restDeadline != nil { return "checkmark" }
-            return training.phase.symbol
-        } ?? (state.isQueued == true ? "clock" : "dumbbell.fill")
-        return Image(systemName: symbol).foregroundStyle(.white)
+        if let training = state.training, let interval = training.restInterval {
+            RestProgressIcon(interval: interval, pausedAt: training.pausedAt, isStale: isStale)
+        } else {
+            let symbol = state.training.map { training in
+                if training.pausedAt != nil { return "pause.fill" }
+                if isStale, training.restDeadline != nil { return "checkmark" }
+                return training.phase.symbol
+            } ?? (state.isQueued == true ? "clock" : "dumbbell.fill")
+            Image(systemName: symbol).foregroundStyle(.white)
+        }
     }
 
     @ViewBuilder
@@ -92,6 +97,59 @@ struct ExerciseLiveActivity: Widget {
     }
 }
 
+private struct RestProgressIcon: View {
+    let interval: ClosedRange<Date>
+    let pausedAt: Date?
+    let isStale: Bool
+
+    private var color: Color { Color(hex: pausedAt == nil ? "F6C77E" : "C8C6D1") }
+
+    var body: some View {
+        Group {
+            if let pausedAt {
+                let elapsed = pausedAt.timeIntervalSince(interval.lowerBound)
+                let duration = interval.upperBound.timeIntervalSince(interval.lowerBound)
+                ProgressView(value: min(max(elapsed / duration, 0), 1))
+                    .accessibilityLabel("Rest Paused")
+            } else if isStale {
+                ProgressView(value: 1.0)
+                    .accessibilityLabel("Rest Complete")
+            } else {
+                ProgressView(timerInterval: interval, countsDown: false) {
+                    EmptyView()
+                } currentValueLabel: {
+                    EmptyView()
+                }
+                .accessibilityLabel("Rest")
+            }
+        }
+        .progressViewStyle(.circular)
+        .tint(color)
+        .frame(width: 24, height: 24)
+        .overlay {
+            Image(systemName: pausedAt != nil ? "pause.fill" : (isStale ? "checkmark" : "hourglass"))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+#Preview("Rest · Compact", as: .dynamicIsland(.compact), using: ExerciseActivityAttributes()) {
+    ExerciseLiveActivity()
+} contentStates: {
+    trainingPreview(.seriesRest)
+    trainingPreview(.blockRest, queued: true)
+    trainingPreview(.blockRest, paused: true)
+}
+
+#Preview("Rest · Minimal", as: .dynamicIsland(.minimal), using: ExerciseActivityAttributes()) {
+    ExerciseLiveActivity()
+} contentStates: {
+    trainingPreview(.blockRest)
+    trainingPreview(.seriesRest, paused: true)
+}
+
 #Preview("Training · All States", as: .content, using: ExerciseActivityAttributes()) {
     ExerciseLiveActivity()
 } contentStates: {
@@ -111,7 +169,12 @@ private func trainingPreview(_ phase: TrainingActivityState.Phase, queued: Bool 
                                                   subtitle: "Medium grip")
     let next = TrainingActivityState.Exercise(name: "Dumbbell Row", weight: "24 kg", repetitions: 12, sets: 4)
     let hasActiveExercise = phase == .series || phase == .seriesRest
-    let resting = phase == .seriesRest || phase == .blockRest
+    let now = Date.now
+    let restDuration: TimeInterval? = switch phase {
+    case .seriesRest: 120
+    case .blockRest: 300
+    default: nil
+    }
     let nextPhase: TrainingActivityState.Phase? = switch phase {
     case .series: .seriesRest
     case .seriesRest: .series
@@ -122,8 +185,9 @@ private func trainingPreview(_ phase: TrainingActivityState.Phase, queued: Bool 
         sessionID: UUID(), revision: 0, phase: phase,
         exercise: hasActiveExercise ? exercise : nil, queued: queued ? next : nil,
         exerciseNumber: 1, exerciseCount: 4, setNumber: 2,
-        clockStart: phase == .series || phase == .readyToFinish ? Date.now.addingTimeInterval(-38) : nil,
-        restDeadline: resting ? Date.now.addingTimeInterval(84) : nil, pausedAt: paused ? .now : nil,
+        clockStart: restDuration.map { now.addingTimeInterval(84 - $0) }
+            ?? (phase == .series || phase == .readyToFinish ? now.addingTimeInterval(-38) : nil),
+        restDeadline: restDuration.map { _ in now.addingTimeInterval(84) }, pausedAt: paused ? now : nil,
         elapsedAtFinish: phase == .finished ? 2_487 : nil, accentColorHex: "B8A9FF",
         exerciseIcon: hasActiveExercise ? [.init(iconName: MuscleIcon.chest.rawValue, colorHex: "FF8800")] : nil,
         nextPhase: nextPhase,

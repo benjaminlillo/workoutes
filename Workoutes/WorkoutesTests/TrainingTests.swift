@@ -25,6 +25,33 @@ final class TrainingTests: XCTestCase {
                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
     }
 
+    func testLiveActivityRestIntervalSurvivesQueueChangesAndPauses() throws {
+        var run = try makeRun(rest: 120, sets: 2)
+        func state() -> TrainingActivityState {
+            TrainingActivityState(run: run, weightUnit: .metric, accentColorHex: "B8A9FF")
+        }
+        XCTAssertNil(state().restInterval)
+        try run.advance(at: date(30))
+        XCTAssertEqual(state().restInterval, date(30)...date(150))
+        try run.select(exercise(id: "row"), at: date(45))
+        XCTAssertEqual(state().restInterval, date(30)...date(150))
+
+        run.togglePause(at: date(60))
+        XCTAssertEqual(state().pausedAt, date(60))
+        XCTAssertEqual(state().restInterval, date(30)...date(150))
+        run.togglePause(at: date(100))
+        XCTAssertEqual(state().restInterval, date(70)...date(190))
+        XCTAssertTrue(run.tick(at: date(190)))
+        XCTAssertNil(state().restInterval)
+
+        try run.advance(at: date(220))
+        XCTAssertEqual(state().restInterval, date(220)...date(520))
+        try run.clearQueuedExercise(at: date(240))
+        XCTAssertEqual(state().restInterval, date(220)...date(520))
+        try run.advance(at: date(250))
+        XCTAssertNil(state().restInterval)
+    }
+
     func testHealthAuthorizationRequiresAnExplicitWorkoutWriteGrant() throws {
         XCTAssertNoThrow(try TrainingHealthAuthorization.check(.sharingAuthorized))
         XCTAssertThrowsError(try TrainingHealthAuthorization.check(.notDetermined)) { error in

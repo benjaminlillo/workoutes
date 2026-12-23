@@ -179,7 +179,7 @@ struct TrainingRun: Codable, Equatable, Identifiable, Sendable {
     }
     var sessionCardClockStart: Date? {
         switch progress.stage {
-        case .series: progress.phaseStartedAt
+        case .series, .seriesRest, .blockRest: progress.phaseStartedAt
         case .readyToFinish: startedAt.addingTimeInterval(pausedSeconds)
         default: nil
         }

@@ -39,6 +39,12 @@ nonisolated struct TrainingActivityState: Codable, Hashable {
     var nextPhase: Phase? = nil
     var queuedExerciseIcon: [IconHighlight]? = nil
 
+    var restInterval: ClosedRange<Date>? {
+        // Older activities carry only the deadline and can still show the countdown.
+        guard let clockStart, let restDeadline, clockStart < restDeadline else { return nil }
+        return clockStart...restDeadline
+    }
+
     var action: Action? {
         if pausedAt != nil { return .resume }
         switch phase {
