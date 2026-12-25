@@ -89,7 +89,7 @@ struct CurrentTrainingView: View {
                 if run.canSelectExercise, let navigation {
                     Button {
                         navigation.showsTraining = false
-                        navigation.showExerciseCatalog()
+                        navigation.showExerciseCatalog(openGroupFilter: run.progress.stage != .choosingExercise)
                     } label: {
                         Label(run.progress.stage == .choosingExercise ? "Choose an Exercise" : "Queue an Exercise",
                               systemImage: "plus")

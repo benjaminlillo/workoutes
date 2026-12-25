@@ -30,6 +30,7 @@ final class ExerciseNavigation {
     var selectedGroup: TagGroup?
     var isManagingTags = false
     var showsTraining = false
+    var shouldOpenGroupFilter = false
     var isGroupFilterExpanded = false
     var groupFilterFrame: CGRect?
 
@@ -39,7 +40,8 @@ final class ExerciseNavigation {
     }
     var revealRequest: ExerciseRevealRequest?
 
-    func showExerciseCatalog() {
+    func showExerciseCatalog(openGroupFilter: Bool = false) {
+        shouldOpenGroupFilter = openGroupFilter
         selectedGroup = nil
         revealRequest = nil
         isManagingTags = false
@@ -48,6 +50,7 @@ final class ExerciseNavigation {
 
     func showExercises(in group: TagGroup) {
         guard !group.isDeleted else { return }
+        shouldOpenGroupFilter = false
         selectedGroup = group
         revealRequest = nil
         isManagingTags = false
@@ -56,6 +59,7 @@ final class ExerciseNavigation {
 
     func reveal(_ exercise: WorkoutExercise) {
         guard !exercise.isDeleted else { return }
+        shouldOpenGroupFilter = false
         if let tagIDs = selectedGroupTagIDs,
            !exercise.tags.contains(where: { tagIDs.contains($0.persistentModelID) }) {
             selectedGroup = nil

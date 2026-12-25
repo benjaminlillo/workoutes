@@ -180,7 +180,13 @@ struct ExerciseListView: View {
                 .background { DefaultScreenBackground().ignoresSafeArea() }
                 .navigationTitle(pageTitle)
                 .navigationBarTitleDisplayMode(.large)
+                .onChange(of: navigation.shouldOpenGroupFilter, initial: true) { _, requested in
+                    guard requested else { return }
+                    navigation.shouldOpenGroupFilter = false
+                    navigation.isGroupFilterExpanded = !groups.isEmpty
+                }
                 .onChange(of: groups.map(\.persistentModelID), initial: true) { _, ids in
+                    if ids.isEmpty { navigation.isGroupFilterExpanded = false }
                     if let selected = navigation.selectedGroup, !ids.contains(selected.persistentModelID) {
                         navigation.selectedGroup = nil
                     }

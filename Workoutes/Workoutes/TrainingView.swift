@@ -63,7 +63,7 @@ struct TrainingView: View {
                     if run.canSelectExercise, let navigation {
                         Button(run.progress.stage == .choosingExercise ? "Choose an Exercise" : "Queue an Exercise") {
                             dismiss()
-                            navigation.showExerciseCatalog()
+                            navigation.showExerciseCatalog(openGroupFilter: run.progress.stage != .choosingExercise)
                         }
                         .disabled(!controller.canControl)
                         .subtleFormRowShadow(.middle)
